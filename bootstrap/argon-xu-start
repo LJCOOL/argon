@@ -27,16 +27,6 @@ if [ -f "$PROBE" ] && [ ! -f "$PROBE_LOG" ]; then
     sync
 fi
 
-# Throwaway RGA rotate spike (round 2), copied to the card by hand: runs while .logs/xu-rga2.txt is absent.
-RGA_SPIKE=$ROOT/boot/xu/rga-spike
-RGA_LOG=$ROOT/.logs/xu-rga2.txt
-if [ -f "$RGA_SPIKE" ] && [ ! -f "$RGA_LOG" ]; then
-    log rga-spike-start
-    "$RGA_SPIKE" > "$RGA_LOG" 2>&1
-    log "rga-spike-exit status=$?"
-    sync
-fi
-
 if [ -f "$ROOT/boot/argon-supervisor" ]; then
     /bin/sh "$ROOT/boot/argon-supervisor" >> "$LOG" 2>&1
     log "supervisor-exit status=$?"

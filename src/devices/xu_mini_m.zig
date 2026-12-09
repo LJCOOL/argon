@@ -4,7 +4,6 @@ const Config = @import("config.zig");
 const _shared = @import("shared.zig");
 const linux = @import("std").os.linux;
 const evdev = @import("linux_input/evdev.zig");
-const software_present = @import("xu_mini_m/software_present.zig");
 
 /// Supplies the XU Mini M hardware configuration.
 pub const config = Config.DeviceConfig{
@@ -15,8 +14,8 @@ pub const config = Config.DeviceConfig{
     .fb_device = "/dev/fb0",
     // The merged "Argon Input" device that `input.start` publishes.
     .input_device = "/tmp/argon-input",
-    // Shared code sees an upright screen; the panel's quarter turn is private to xu_mini_m/rotate_blit.zig.
-    .panel_orientation = .upright,
+    // The 480x640 portrait panel shows the 640x480 logical screen a quarter turn clockwise; the display applies it.
+    .panel_orientation = .rotated_90,
     .device_display_name = "XU MINI M",
     .capabilities = .{
         // "rockchip,rk817-codec Headphones" reports SW_HEADPHONE_INSERT.
@@ -117,9 +116,6 @@ pub const ui_scale_setting_key = "ui_scale_xu_mini_m";
 
 /// Re-exports the held-key query.
 pub const isKeyHeld = _shared.isKeyHeld;
-
-/// Shows a logical software frame on the quarter-turned panel; shared code detects it with `@hasDecl`.
-pub const presentLogicalFrame = software_present.presentLogicalFrame;
 
 /// Merges the XU Mini M input devices into one device at `config.input_device`.
 pub const input = struct {

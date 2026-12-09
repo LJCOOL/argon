@@ -214,7 +214,7 @@ pub fn main(init: std.process.Init) !void {
     vol_brt.lights.setEnabled(loaded_settings.lights_enabled);
     vol_brt.lights.setAccent(theme.accent);
 
-    const systems = boot.scanSystems(allocator, io, &sfc, &display, fd_int) catch |e| return e;
+    const systems = boot.scanSystems(allocator, io, &sfc, &display) catch |e| return e;
     defer argon_mod.freeSystems(allocator, systems);
 
     var info_buf: [128]u8 = undefined;
@@ -312,7 +312,7 @@ pub fn main(init: std.process.Init) !void {
     var launch = launch_runtime.LaunchRuntime.init(&ctx, bg_pixels_buf);
 
     var resume_buffers = boot.ResumeBuffers{};
-    const browse_state = boot.buildBrowseState(ctx.allocator, ctx.io, ctx.systems, &sfc, &display, fd_int) catch |e| return e;
+    const browse_state = boot.buildBrowseState(ctx.allocator, ctx.io, ctx.systems, &sfc, &display) catch |e| return e;
     const mode = browse_state.mode;
     const consoles = browse_state.consoles;
     const flat_roms = browse_state.flat_roms;

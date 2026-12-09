@@ -10,8 +10,8 @@ test "xu config matches spec" {
     try std.testing.expectEqual(@as(u32, 4), c.bytes_per_pixel);
     try std.testing.expectEqualStrings("/dev/fb0", c.fb_device);
     try std.testing.expectEqualStrings("/tmp/argon-input", c.input_device);
-    // The quarter turn is private to the XU presenters; shared code sees an upright screen.
-    try std.testing.expectEqual(.upright, c.panel_orientation);
+    // The 480x640 portrait panel shows the logical screen a quarter turn clockwise; the display applies it.
+    try std.testing.expectEqual(.rotated_90, c.panel_orientation);
     try std.testing.expectEqualStrings("XU MINI M", c.device_display_name);
     try std.testing.expectEqualStrings("XU MINI M", xu.device_display_name);
 
@@ -42,8 +42,8 @@ test "key codes unique" {
     for (codes, 0..) |a, i| for (codes[i + 1 ..]) |b| try std.testing.expect(a != b);
 }
 
-test "xu exposes the software present hook and input start" {
-    try std.testing.expect(@hasDecl(xu, "presentLogicalFrame"));
+test "xu has no per-path present hook and exposes input start" {
+    try std.testing.expect(!@hasDecl(xu, "presentLogicalFrame"));
     const ret = @typeInfo(@TypeOf(xu.input.start)).@"fn".return_type.?;
     try std.testing.expectEqual(error{InputUnavailable}!void, ret);
 }

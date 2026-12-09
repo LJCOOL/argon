@@ -41,6 +41,34 @@ pub const Rotator = struct {
     copyFn: *const fn (ctx: *anyopaque, job: *const Copy) bool,
 };
 
+/// Writes an upright `width` by `height` logical frame into one panel-order page: through `rotator`
+/// when it takes the job, otherwise in one CPU pass. Frame owners that pan pages themselves (the
+/// runner's blit worker) call this so the panel turn still happens in the display module.
+pub fn writePage(
+    comptime o: PanelOrientation,
+    rotator: ?Rotator,
+    logical: []const u32,
+    width: u32,
+    height: u32,
+    dst: []u32,
+    dst_stride_px: u32,
+    dst_offset_bytes: usize,
+) void {
+    if (rotator) |r| {
+        const job: Copy = .{
+            .orientation = o,
+            .src = logical,
+            .width = width,
+            .height = height,
+            .dst = dst,
+            .dst_stride_px = dst_stride_px,
+            .dst_offset_bytes = dst_offset_bytes,
+        };
+        if (r.copyFn(r.ctx, &job)) return;
+    }
+    rotate.copy(o, logical, width, height, dst, dst_stride_px);
+}
+
 /// Lists the failures a display reports.
 pub const Error = error{ OpenFailed, FrameSize, WriteFailed };
 
@@ -118,19 +146,7 @@ pub fn Display(comptime o: PanelOrientation) type {
             logical: []const u32,
 
             pub fn write(self: Writer, dst: []u32, stride_px: u32, offset_bytes: usize) void {
-                if (self.display.rotator) |r| {
-                    const job: Copy = .{
-                        .orientation = o,
-                        .src = self.logical,
-                        .width = self.display.width,
-                        .height = self.display.height,
-                        .dst = dst,
-                        .dst_stride_px = stride_px,
-                        .dst_offset_bytes = offset_bytes,
-                    };
-                    if (r.copyFn(r.ctx, &job)) return;
-                }
-                rotate.copy(o, self.logical, self.display.width, self.display.height, dst, stride_px);
+                writePage(o, self.display.rotator, self.logical, self.display.width, self.display.height, dst, stride_px, offset_bytes);
             }
         };
 
@@ -147,6 +163,21 @@ pub fn Display(comptime o: PanelOrientation) type {
             self.layout.displayed = shown.*;
             try self.present(logical);
             shown.* = self.layout.displayed;
+        }
+
+        /// Gives how many whole pages the mapping holds.
+        pub fn pageCount(self: *Self) u32 {
+            const view = self.seam() orelse return 0;
+            return @intCast(@min(view.mapped.len / self.layout.page_bytes, std.math.maxInt(u32)));
+        }
+
+        /// Turns a logical frame into page `index` without panning, for a co-owner that pans the
+        /// framebuffer itself (the runner's blit worker).
+        pub fn fillPage(self: *Self, index: u32, logical: []const u32) Error!void {
+            if (logical.len < self.pixels()) return error.FrameSize;
+            if (index >= self.pageCount()) return error.WriteFailed;
+            const view = self.seam() orelse return error.WriteFailed;
+            self.layout.fill(view, index, Writer{ .display = self, .logical = logical[0..self.pixels()] });
         }
 
         /// Reads the shown page back into an upright logical frame.

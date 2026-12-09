@@ -262,6 +262,21 @@ test "updater update frame changes with spinner phase and title" {
     try std.testing.expect(countPixels(update, white) > 20);
 }
 
+fn halfTurn(b: Bounds, width: usize, height: usize) Bounds {
+    return .{ .left = width - 1 - b.right, .top = height - 1 - b.bottom, .right = width - 1 - b.left, .bottom = height - 1 - b.top };
+}
+
+fn expectNear(expected: Bounds, actual: Bounds) !void {
+    inline for (.{ "left", "top", "right", "bottom" }) |field| {
+        const e: isize = @intCast(@field(expected, field));
+        const a: isize = @intCast(@field(actual, field));
+        if (@abs(e - a) > 1) {
+            std.debug.print("{s}: expected {d} got {d}\n", .{ field, e, a });
+            return error.TestUnexpectedResult;
+        }
+    }
+}
+
 test "updater renders full native frames at Flip and 1024x768 layout scales" {
     for ([_]struct { width: u32, height: u32, scale: u8, spinner: Bounds, text: [2]Bounds }{
         .{ .width = 752, .height = 560, .scale = 2, .spinner = .{ .left = 351, .top = 134, .right = 401, .bottom = 184 }, .text = .{
@@ -284,17 +299,20 @@ test "updater renders full native frames at Flip and 1024x768 layout scales" {
         try ui.renderFrameWithLayout(&ctx, &surface, .{}, 0, .{}, layout);
         try std.testing.expect(countPixels(pixels, black) > count / 2);
         try std.testing.expect(countPixels(pixels, white) > 20);
-        const spinner = colorBounds(pixels, panel.width, 0, panel.spinner.bottom, white).?;
-        try std.testing.expectEqualDeep(panel.spinner, spinner);
+        // The frame is upright and logical: the panel-order bounds above, turned by half, with
+        // text within one pixel (glyphs now snap upright before the display turns the page).
+        const spinner_bounds = halfTurn(panel.spinner, panel.width, panel.height);
+        const spinner = colorBounds(pixels, panel.width, spinner_bounds.top, panel.height - 1, white).?;
+        try std.testing.expectEqualDeep(spinner_bounds, spinner);
         var text_run_start: ?usize = null;
         var run_count: usize = 0;
-        for (panel.spinner.bottom + 1..panel.height) |row| {
+        for (0..spinner_bounds.top) |row| {
             const has_text = colorBounds(pixels, panel.width, row, row, white) != null;
             if (has_text and text_run_start == null) text_run_start = row;
             if (!has_text and text_run_start != null) {
                 try std.testing.expect(run_count < panel.text.len);
                 const bounds = colorBounds(pixels, panel.width, text_run_start.?, row - 1, white).?;
-                try std.testing.expectEqualDeep(panel.text[run_count], bounds);
+                try expectNear(halfTurn(panel.text[panel.text.len - 1 - run_count], panel.width, panel.height), bounds);
                 try std.testing.expect(bounds.left >= layout.origin_x and bounds.right < layout.origin_x + layout.viewport_width * layout.scale);
                 try std.testing.expect(bounds.top >= layout.origin_y and bounds.bottom < layout.origin_y + layout.viewport_height * layout.scale);
                 run_count += 1;
@@ -321,4 +339,73 @@ test "updater selects persisted scale and falls back for invalid settings" {
     try std.testing.expectEqual(@as(u8, 3), ui.loadLayoutAt(std.testing.io, std.testing.allocator, path, 1024, 768, 3).scale);
     try std.Io.Dir.writeFile(tmp.dir, std.testing.io, .{ .sub_path = "settings.toml", .data = "ui_scale = nonsense\n" });
     try std.testing.expectEqual(@as(u8, 3), ui.loadLayoutAt(std.testing.io, std.testing.allocator, path, 1024, 768, 3).scale);
+}
+
+/// Holds a quarter-turned panel's two pages in memory.
+const QuarterFb = struct {
+    const display = ui.display;
+
+    info: display.VarScreenInfo,
+    mapped: []u8,
+
+    fn create(allocator: std.mem.Allocator) !QuarterFb {
+        var info = std.mem.zeroes(display.VarScreenInfo);
+        info.xres = screen_height;
+        info.yres = screen_width;
+        info.xres_virtual = screen_height;
+        info.yres_virtual = screen_width * 2;
+        info.bits_per_pixel = 32;
+        const mapped = try allocator.alloc(u8, pixel_count * 4 * 2);
+        @memset(mapped, 0);
+        return .{ .info = info, .mapped = mapped };
+    }
+
+    fn getVar(context: *anyopaque, out: *display.VarScreenInfo) bool {
+        const self: *QuarterFb = @ptrCast(@alignCast(context));
+        out.* = self.info;
+        return true;
+    }
+
+    fn pan(context: *anyopaque, info: *const display.VarScreenInfo) bool {
+        const self: *QuarterFb = @ptrCast(@alignCast(context));
+        self.info.yoffset = info.yoffset;
+        return true;
+    }
+
+    fn fb(self: *QuarterFb) display.Fb {
+        return .{ .context = self, .getVarFn = getVar, .panFn = pan, .mapped = self.mapped, .line_length = screen_height * 4 };
+    }
+};
+
+test "updater screen upright on rotated_90" {
+    const allocator = std.testing.allocator;
+    var fake = try QuarterFb.create(allocator);
+    defer allocator.free(fake.mapped);
+    const QuarterDisplay = ui.display.Display(.rotated_90);
+    const opened = try QuarterDisplay.openFb(fake.fb(), null);
+    var presenter = try ui.PresenterFor(QuarterDisplay).initWithDisplay(allocator, std.testing.io, opened, Layout.init(screen_width, screen_height, null, 2));
+    defer presenter.deinit();
+
+    var state = ui.FrameState{};
+    ui.applyEvent(&state, .{ .operation = .install });
+    ui.applyEvent(&state, .{ .stage = .installing_files });
+    try presenter.draw(state, 0.0);
+
+    // Reading the shown page back gives the upright logical frame that was drawn.
+    const shown = try allocator.alloc(u32, pixel_count);
+    defer allocator.free(shown);
+    try presenter.display.readShown(shown);
+    const logical = std.mem.bytesAsSlice(u32, std.mem.sliceAsBytes(presenter.surface.image_surface_argb.buf));
+    try std.testing.expectEqualSlices(u32, @alignCast(logical), shown);
+
+    // Upright: title, summary and spinner run top to bottom in that order.
+    const pixels: []const z2d.pixel.ARGB = @ptrCast(shown);
+    var runs: [4]RowRun = undefined;
+    const run_count = try collectRowRuns(pixels, white, &runs);
+    try std.testing.expectEqual(@as(usize, 3), run_count);
+    try std.testing.expect(runs[0].last < runs[1].first);
+    try std.testing.expect(runs[1].last < runs[2].first);
+    // The panel page is the quarter turn of that frame, not a copy of it.
+    try std.testing.expect(!std.mem.eql(u8, std.mem.sliceAsBytes(shown), fake.mapped[0 .. pixel_count * 4]) or
+        !std.mem.eql(u8, std.mem.sliceAsBytes(shown), fake.mapped[pixel_count * 4 ..]));
 }

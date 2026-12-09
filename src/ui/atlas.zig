@@ -3,13 +3,11 @@
 const std = @import("std");
 const z2d = @import("z2d");
 const device = @import("device");
-const panel_order = device.panel_order;
 
-/// Selects whether launcher pixels are prepared for software or hardware presentation.
+/// Selects how launcher pixels are prepared; every target is upright and logical, and the display owner
+/// or a GPU presenter applies the panel's turn.
 pub const PixelTarget = enum {
-    /// Stores pixels in panel scan order; kept only for runner paths that still write the panel directly.
-    software,
-    /// Stores upright logical pixels; the display owner or a GPU presenter applies the panel's turn.
+    /// Stores opaque upright logical pixels.
     hardware,
     /// Stores unrotated premultiplied pixels for foreground composition.
     foreground,
@@ -23,53 +21,27 @@ pub const PixelPosition = struct {
     y: i32,
 };
 
-var active_pixel_target: PixelTarget = .software;
+var active_pixel_target: PixelTarget = .hardware;
 
-/// Selects the target orientation used by direct launcher pixel helpers.
+/// Selects the target used by direct launcher pixel helpers.
 pub fn setPixelTarget(target: PixelTarget) void {
     active_pixel_target = target;
 }
 
-/// Reports the target orientation used by direct launcher pixel helpers.
+/// Reports the target used by direct launcher pixel helpers.
 pub fn pixelTarget() PixelTarget {
     return active_pixel_target;
 }
 
-/// Maps a logical pixel to its source position for the selected presentation target.
+/// Maps a logical pixel to its source position; every target stores logical pixels.
 pub fn sourcePixelPosition(target: PixelTarget, screen_width: u32, screen_height: u32, logical_x: i32, logical_y: i32) PixelPosition {
-    return sourcePixelPositionFor(device.config.panel_orientation, target, screen_width, screen_height, logical_x, logical_y);
+    return sourceRectOrigin(target, screen_width, screen_height, logical_x, logical_y, 1, 1);
 }
 
-/// Maps a logical pixel to its source position on a panel with the given orientation.
-pub fn sourcePixelPositionFor(comptime panel: device.PanelOrientation, target: PixelTarget, screen_width: u32, screen_height: u32, logical_x: i32, logical_y: i32) PixelPosition {
-    return sourceRectOriginFor(panel, target, screen_width, screen_height, logical_x, logical_y, 1, 1);
-}
-
-/// Maps a logical rectangle's top-left origin to its source position.
+/// Maps a logical rectangle's top-left origin to its source position; every target stores logical pixels.
 pub fn sourceRectOrigin(target: PixelTarget, screen_width: u32, screen_height: u32, logical_x: i32, logical_y: i32, rect_width: u32, rect_height: u32) PixelPosition {
-    return sourceRectOriginFor(device.config.panel_orientation, target, screen_width, screen_height, logical_x, logical_y, rect_width, rect_height);
-}
-
-/// Maps a logical rectangle's top-left origin on a panel with the given orientation.
-pub fn sourceRectOriginFor(comptime panel: device.PanelOrientation, target: PixelTarget, screen_width: u32, screen_height: u32, logical_x: i32, logical_y: i32, rect_width: u32, rect_height: u32) PixelPosition {
-    if (target != .software) return .{ .x = logical_x, .y = logical_y };
-    return .{
-        .x = panel_order.spanStart(panel, logical_x, rect_width, screen_width),
-        .y = panel_order.spanStart(panel, logical_y, rect_height, screen_height),
-    };
-}
-
-/// Transforms a drawing context so software targets draw in panel order.
-pub fn applyPanelTransform(ctx: *z2d.Context, screen_width: u32, screen_height: u32) void {
-    applyPanelTransformFor(device.config.panel_orientation, ctx, screen_width, screen_height);
-}
-
-/// Transforms a drawing context for a panel with the given orientation.
-pub fn applyPanelTransformFor(comptime panel: device.PanelOrientation, ctx: *z2d.Context, screen_width: u32, screen_height: u32) void {
-    if (comptime panel_order.reversesRows(panel)) {
-        ctx.translate(@floatFromInt(screen_width), @floatFromInt(screen_height));
-        ctx.rotate(std.math.pi);
-    }
+    _ = .{ target, screen_width, screen_height, rect_width, rect_height };
+    return .{ .x = logical_x, .y = logical_y };
 }
 
 /// Describes an atlas asset's binary header.
@@ -459,7 +431,6 @@ fn drawTextCore(
     clip_max_x: ?f32,
     clip_min_y: ?f32,
     clip_max_y: ?f32,
-    comptime rotate_coords_180: bool,
     premultiplied: bool,
     opacity: u8,
 ) void {
@@ -508,17 +479,10 @@ fn drawTextCore(
                     if (logical_x < min_x or logical_x >= clip_max_x.?) continue;
                 }
 
-                const px, const py = if (rotate_coords_180) .{
-                    @as(i32, @intFromFloat(@as(f32, @floatFromInt(screen_width)) - cursor_x)) -
-                        @as(i32, @intFromFloat(glyph.bearing_x)) - @as(i32, @intCast(gx)),
-                    @as(i32, @intFromFloat(@as(f32, @floatFromInt(screen_height)) - y)) +
-                        @as(i32, @intFromFloat(glyph.bearing_y)) - @as(i32, @intCast(gy)),
-                } else .{
-                    @as(i32, @intFromFloat(cursor_x + glyph.bearing_x)) + @as(i32, @intCast(gx)),
-                    @as(i32, @intFromFloat(y - glyph.bearing_y)) + @as(i32, @intCast(gy)),
-                };
+                const px = @as(i32, @intFromFloat(cursor_x + glyph.bearing_x)) + @as(i32, @intCast(gx));
+                const py = @as(i32, @intFromFloat(y - glyph.bearing_y)) + @as(i32, @intCast(gy));
                 if (clip_min_y) |min_y| {
-                    const logical_y: f32 = @floatFromInt(panel_order.spanStart(if (rotate_coords_180) .rotated_180 else .upright, py, 1, screen_height));
+                    const logical_y: f32 = @floatFromInt(py);
                     if (logical_y < min_y or logical_y >= clip_max_y.?) continue;
                 }
                 if (px < 0 or py < 0) continue;
@@ -560,7 +524,6 @@ fn drawTextCore(
 }
 
 fn drawTextRouted(
-    comptime panel: device.PanelOrientation,
     atlas: *const Atlas,
     pixels: []u32,
     screen_width: u32,
@@ -577,14 +540,10 @@ fn drawTextRouted(
     if (screen_width == 0 or pixels.len == 0) return;
     const screen_height: u32 = @intCast(pixels.len / screen_width);
     const foreground = pixelTarget() == .foreground;
-    if (pixelTarget() == .software and panel_order.reversesRows(panel)) {
-        drawTextCore(atlas, pixels, screen_width, screen_height, text, x, y, color, clip_min_x, clip_max_x, clip_min_y, clip_max_y, true, foreground, opacity);
-    } else {
-        drawTextCore(atlas, pixels, screen_width, screen_height, text, x, y, color, clip_min_x, clip_max_x, clip_min_y, clip_max_y, false, foreground, opacity);
-    }
+    drawTextCore(atlas, pixels, screen_width, screen_height, text, x, y, color, clip_min_x, clip_max_x, clip_min_y, clip_max_y, foreground, opacity);
 }
 
-/// Draws text in the active pixel target, reordered for the panel when targeting software.
+/// Draws upright text in the active pixel target.
 pub fn drawText(
     atlas: *const Atlas,
     pixels: []u32,
@@ -594,7 +553,7 @@ pub fn drawText(
     y: f32,
     color: u32,
 ) void {
-    drawTextRouted(device.config.panel_orientation, atlas, pixels, screen_width, text, x, y, color, null, null, null, null, 255);
+    drawTextRouted(atlas, pixels, screen_width, text, x, y, color, null, null, null, null, 255);
 }
 
 /// Draws text while limiting glyph pixels to logical horizontal bounds.
@@ -625,7 +584,7 @@ pub fn drawTextClippedOpacity(
     max_x: f32,
     opacity: u8,
 ) void {
-    drawTextRouted(device.config.panel_orientation, atlas, pixels, screen_width, text, x, y, color, min_x, max_x, null, null, opacity);
+    drawTextRouted(atlas, pixels, screen_width, text, x, y, color, min_x, max_x, null, null, opacity);
 }
 
 /// Draws text upright in pixels.
@@ -640,7 +599,7 @@ pub fn drawTextUpright(
 ) void {
     if (screen_width == 0 or pixels.len == 0) return;
     const screen_height = @as(u32, @intCast(pixels.len / screen_width));
-    drawTextCore(atlas, pixels, screen_width, screen_height, text, x, y, color, null, null, null, null, false, false, 255);
+    drawTextCore(atlas, pixels, screen_width, screen_height, text, x, y, color, null, null, null, null, false, 255);
 }
 
 /// Measures glyph advances and kerning.
@@ -681,7 +640,7 @@ pub fn drawTextClippedRect(
     min_y: f32,
     max_y: f32,
 ) void {
-    drawTextRouted(device.config.panel_orientation, atlas, pixels, screen_width, text, x, y, color, min_x, max_x, min_y, max_y, 255);
+    drawTextRouted(atlas, pixels, screen_width, text, x, y, color, min_x, max_x, min_y, max_y, 255);
 }
 
 const ModuleTestOwner = @This();

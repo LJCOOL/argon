@@ -113,7 +113,7 @@ test "rom browser clips long list text to the list viewport" {
         var text_pixels: usize = 0;
         for (surface.image_surface_argb.buf, 0..) |pixel, i| {
             if (pixel.r == 0 or pixel.g == 0 or pixel.b == 0) continue;
-            const logical_x = 751 - (i % 752);
+            const logical_x = i % 752;
             min_x = @min(min_x, logical_x);
             max_x = @max(max_x, logical_x);
             text_pixels += 1;
@@ -191,7 +191,7 @@ test "rom browser clips scrolling selected text inside the selection bar" {
         var text_pixels: usize = 0;
         for (surface.image_surface_argb.buf, 0..) |pixel, i| {
             if (pixel.r <= 0x44 or pixel.g <= 0x77 or pixel.b <= 0xaa) continue;
-            const logical_x = 751 - (i % 752);
+            const logical_x = i % 752;
             min_x = @min(min_x, logical_x);
             max_x = @max(max_x, logical_x);
             text_pixels += 1;

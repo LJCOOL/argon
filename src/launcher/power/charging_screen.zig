@@ -71,16 +71,9 @@ pub fn run(
         charging_render.drawFrame(allocator, io, sfc, layout, ch_pct, idle_timer.warning_active, theme_bg, theme_fg, theme_accent) catch return .normal;
 
         {
-            const ch_raw = std.mem.sliceAsBytes(sfc.image_surface_argb.buf);
-            if (comptime @hasDecl(device, "presentLogicalFrame") and @TypeOf(device.presentLogicalFrame) != void) {
-                if (device.presentLogicalFrame(fd_int, ch_raw)) |shown| {
-                    if (db_enabled) db_page.* = shown;
-                }
-            } else {
-                if (!db_enabled) input.waitForVsync(fd_int);
-                const pixels = std.mem.bytesAsSlice(u32, ch_raw);
-                display.presentShared(@alignCast(pixels), db_page) catch {};
-            }
+            if (!db_enabled) input.waitForVsync(fd_int);
+            const pixels = std.mem.bytesAsSlice(u32, std.mem.sliceAsBytes(sfc.image_surface_argb.buf));
+            display.presentShared(@alignCast(pixels), db_page) catch {};
         }
 
         {

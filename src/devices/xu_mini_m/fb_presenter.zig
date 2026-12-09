@@ -1,4 +1,5 @@
-//! Presents launcher frames on the CPU: composes heap surfaces, rotates them into a framebuffer page, and pans.
+//! Presents launcher frames: composes heap surfaces on the CPU, then hands the logical frame to the display,
+//! which turns it into a framebuffer page with the RGA (one CPU pass if the RGA fails) and pans.
 //! Every call is synchronous and belongs to the launcher's render thread.
 
 const std = @import("std");
@@ -8,11 +9,12 @@ const fb_mod = @import("fb");
 const z2d = @import("z2d");
 const art_frame_plan = @import("art_frame_plan");
 const log = @import("log");
-const rotate_blit = @import("rotate_blit.zig");
-const fb_seam = @import("fb_seam.zig");
+const display = @import("../display/display.zig");
+const xu = @import("../xu_mini_m.zig");
 
-const WIDTH: u32 = rotate_blit.logical_width;
-const HEIGHT: u32 = rotate_blit.logical_height;
+const XuDisplay = display.Display(xu.config.panel_orientation);
+const WIDTH: u32 = xu.config.screen_width;
+const HEIGHT: u32 = xu.config.screen_height;
 const PIXELS: usize = @as(usize, WIDTH) * HEIGHT;
 const COMPLETION_CAPACITY: usize = 4;
 
@@ -161,7 +163,7 @@ fn copyBackground(dst: []u32, background: anytype) bool {
     return true;
 }
 
-/// Composes and presents launcher frames on the CPU into a rotated framebuffer.
+/// Composes launcher frames on the CPU and presents them through the display.
 pub const Presenter = struct {
     /// Reports frames that were coalesced or failed.
     pub const Counters = PresenterCounters;
@@ -170,10 +172,8 @@ pub const Presenter = struct {
     io: std.Io,
     fd: i32,
     db_page: ?*u1,
-    injected: ?fb_seam.Fb = null,
-    system: fb_seam.System = .{},
-    fb: ?fb_seam.Fb = null,
-    pages: ?fb_seam.Pages = null,
+    injected: ?display.Fb = null,
+    screen: ?XuDisplay = null,
     buffers: ?[]u32 = null,
     surface: z2d.Surface = undefined,
     foreground_surface: z2d.Surface = undefined,
@@ -198,35 +198,34 @@ pub const Presenter = struct {
     }
 
     /// Creates an inactive presenter over a supplied framebuffer; for tests.
-    pub fn initWithFb(allocator: std.mem.Allocator, io: std.Io, fb: fb_seam.Fb) Presenter {
+    pub fn initWithFb(allocator: std.mem.Allocator, io: std.Io, fb: display.Fb) Presenter {
         return .{ .allocator = allocator, .io = io, .fd = -1, .db_page = null, .injected = fb };
     }
 
-    /// Maps the framebuffer, checks the panel geometry, and allocates heap surfaces; stays disabled on failure.
+    /// Opens the display, checks the panel geometry, and allocates heap surfaces; stays disabled on failure.
     pub fn start(self: *Presenter) void {
-        if (self.pages != null) return;
-        const fb = self.injected orelse self.system.open(self.fd) orelse {
+        if (self.screen != null) return;
+        var opened = (if (self.injected) |fb| XuDisplay.openFb(fb, null) else XuDisplay.open(xu.config.fb_device, xu.displayRotator())) catch {
             log.warn("xu presenter: framebuffer unavailable; using software presentation");
             return;
         };
-        const pages = fb_seam.Pages.probe(fb) orelse {
+        if (opened.width != WIDTH or opened.height != HEIGHT) {
             log.warn("xu presenter: unexpected framebuffer geometry; using software presentation");
-            self.system.close();
+            opened.close();
             return;
-        };
+        }
         const buffers = self.allocator.alloc(u32, PIXELS * 3) catch {
             log.warn("xu presenter: surface allocation failed; using software presentation");
-            self.system.close();
+            opened.close();
             return;
         };
         @memset(buffers, 0);
         self.buffers = buffers;
         self.surface = surfaceOver(buffers[0..PIXELS]);
         self.foreground_surface = surfaceOver(buffers[PIXELS .. 2 * PIXELS]);
-        self.fb = fb;
-        self.pages = pages;
+        self.screen = opened;
         self.leased = false;
-        if (!pages.isDouble()) self.noteSingle("xu presenter: framebuffer cannot pan; writing a single buffer");
+        if (!opened.layout.double) self.noteSingle("xu presenter: framebuffer cannot pan; writing a single buffer");
     }
 
     fn surfaceOver(pixels: []u32) z2d.Surface {
@@ -242,13 +241,13 @@ pub const Presenter = struct {
 
     /// Reports whether the presenter can accept frames.
     pub fn enabled(self: *const Presenter) bool {
-        return self.pages != null;
+        return self.screen != null;
     }
 
     /// Leases the heap surfaces, or returns null when disabled or already leased.
     pub fn acquire(self: *Presenter) ?Lease {
         const buffers = self.buffers orelse return null;
-        if (self.pages == null or self.leased) return null;
+        if (self.screen == null or self.leased) return null;
         self.leased = true;
         return .{
             .slot = 0,
@@ -269,14 +268,14 @@ pub const Presenter = struct {
 
     /// Presents the primary surface alone.
     pub fn submit(self: *Presenter, lease: Lease, info: SubmitInfo) bool {
-        if (!self.leased or self.pages == null) return self.fail();
+        if (!self.leased or self.screen == null) return self.fail();
         const start_ns = nowNs();
         return self.show(lease.pixels, info, start_ns);
     }
 
     /// Composes the plan's background and layers around the foreground, presents it, and releases the plan.
     pub fn submitLayered(self: *Presenter, lease: Lease, plan: *art_frame_plan.Plan, info: SubmitInfo) bool {
-        if (!self.leased or self.pages == null) return self.fail();
+        if (!self.leased or self.screen == null) return self.fail();
         // An invalid plan stays with the caller, which releases it.
         if (!plan.valid or plan.len > art_frame_plan.MAX_LAYER_OPS) return false;
         const start_ns = nowNs();
@@ -298,13 +297,16 @@ pub const Presenter = struct {
     }
 
     fn show(self: *Presenter, logical: []const u32, info: SubmitInfo, start_ns: i64) bool {
-        const fb = self.fb.?;
-        const pages = &self.pages.?;
-        const shown = pages.present(fb, logical);
-        if (shown.fell_back) self.noteSingle("xu presenter: framebuffer pan failed; writing a single buffer");
-        if (pages.isDouble()) {
-            if (self.db_page) |db_page| db_page.* = shown.page;
-        }
+        const screen = &self.screen.?;
+        const was_double = screen.layout.double;
+        // Shares the shown page with the launcher's software fallback, which pans the same framebuffer.
+        const presented = if (self.db_page) |db_page| screen.presentShared(logical, db_page) else screen.present(logical);
+        presented catch {
+            self.leased = false;
+            self.counters.failed += 1;
+            return false;
+        };
+        if (was_double and !screen.layout.double) self.noteSingle("xu presenter: framebuffer pan failed; writing a single buffer");
         const end_ns = nowNs();
         self.leased = false;
         self.pushCompletion(.{
@@ -356,10 +358,9 @@ pub const Presenter = struct {
     pub fn stop(self: *Presenter) void {
         if (self.buffers) |buffers| self.allocator.free(buffers);
         self.buffers = null;
-        self.pages = null;
-        self.fb = null;
+        if (self.screen) |*screen| screen.close();
+        self.screen = null;
         self.leased = false;
-        self.system.close();
     }
 
     /// Starts again after `stop`.

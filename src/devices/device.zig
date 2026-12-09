@@ -179,5 +179,3 @@ pub const brightness_persist_path = _hw.brightness_persist_path;
 pub const volume_persist_path = _hw.volume_persist_path;
 /// Re-exports the input setup run once at launcher start.
 pub const input = _hw.input;
-/// Re-exports the logical-frame software present hook; void on devices whose panel needs none.
-pub const presentLogicalFrame = if (@hasDecl(_hw, "presentLogicalFrame")) _hw.presentLogicalFrame else {};

@@ -1,15 +1,17 @@
-//! Presents runner frames on the CPU by rotating a full logical image into a framebuffer page.
+//! Presents runner frames by handing a full logical image to the display, which turns it into a
+//! framebuffer page with the RGA (one CPU pass if the RGA fails). The runner's blit worker pans.
 //! Takes whole-display images (a display image, or a CPU-scaled core frame) with no retained layers;
 //! anything else returns null from `beginFrame` so the runner composes it in software.
 
 const std = @import("std");
 const log = @import("log");
 const request_types = @import("../frame_request.zig");
-const rotate_blit = @import("rotate_blit.zig");
-const fb_seam = @import("fb_seam.zig");
+const display = @import("../display/display.zig");
+const xu = @import("../xu_mini_m.zig");
 
-const WIDTH: u32 = rotate_blit.logical_width;
-const HEIGHT: u32 = rotate_blit.logical_height;
+const XuDisplay = display.Display(xu.config.panel_orientation);
+const WIDTH: u32 = xu.config.screen_width;
+const HEIGHT: u32 = xu.config.screen_height;
 const PIXELS: usize = @as(usize, WIDTH) * HEIGHT;
 const ROW_BYTES: u32 = WIDTH * 4;
 
@@ -51,51 +53,46 @@ pub const DisplayLayout = struct {
     buffered: bool,
 };
 
-var injected: ?fb_seam.Fb = null;
-var system: fb_seam.System = .{};
-var fb: ?fb_seam.Fb = null;
-var pages: ?fb_seam.Pages = null;
+var injected: ?display.Fb = null;
+var screen: ?XuDisplay = null;
 var page_count: u32 = 0;
 var staging: ?[]u32 = null;
 var staging_busy: std.atomic.Value(bool) = .init(false);
 var frame: Frame = .{};
 
 /// Supplies a framebuffer for the next `init` instead of mapping the descriptor; for tests.
-pub fn withFb(supplied: ?fb_seam.Fb) void {
+pub fn withFb(supplied: ?display.Fb) void {
     injected = supplied;
 }
 
-/// Maps the framebuffer, checks the panel geometry, and allocates staging; returns whether frames can be presented.
+/// Opens the display, checks the panel geometry, and allocates staging; returns whether frames can be presented.
 pub fn init(layout: DisplayLayout) bool {
     deinit();
-    const opened = injected orelse system.open(layout.fd) orelse return false;
-    const probed = fb_seam.Pages.probe(opened) orelse {
-        log.info("video: framebuffer geometry does not match the XU panel; CPU presenter disabled");
-        system.close();
+    var opened = (if (injected) |fb| XuDisplay.openFb(fb, null) else XuDisplay.open(xu.config.fb_device, xu.displayRotator())) catch return false;
+    if (opened.width != WIDTH or opened.height != HEIGHT) {
+        log.info("video: framebuffer geometry does not match the XU panel; XU presenter disabled");
+        opened.close();
         return false;
-    };
+    }
     const buffer = std.heap.page_allocator.alloc(u32, PIXELS) catch {
-        system.close();
+        opened.close();
         return false;
     };
     @memset(buffer, 0xff000000);
-    const usable_pages: u32 = @intCast(@min(opened.mapped.len / probed.pageBytes(), @max(layout.page_count, 1)));
-    fb = opened;
-    pages = probed;
-    page_count = usable_pages;
+    page_count = @min(opened.pageCount(), @max(layout.page_count, 1));
+    screen = opened;
     staging = buffer;
-    log.info("video: XU CPU present active");
+    log.info("video: XU display present active");
     return true;
 }
 
-/// Releases staging and the framebuffer mapping.
+/// Releases staging and the display.
 pub fn deinit() void {
     if (staging) |buffer| std.heap.page_allocator.free(buffer);
     staging = null;
-    fb = null;
-    pages = null;
+    if (screen) |*d| d.close();
+    screen = null;
     page_count = 0;
-    system.close();
 }
 
 /// Reports whether staging is allocated.
@@ -105,7 +102,7 @@ pub fn isInitialized() bool {
 
 /// Reports whether a framebuffer is bound.
 pub fn displayReady() bool {
-    return fb != null and pages != null;
+    return screen != null;
 }
 
 /// Ignores the I/O instance; the CPU presenter does not wait on anything.
@@ -193,12 +190,11 @@ fn releaseFrame(context: *anyopaque) callconv(.c) void {
     releaseStaging();
 }
 
+/// Turns staging into `page` through the display: one RGA rotate from the logical image.
 fn write(page: u32) bool {
-    const bound = fb orelse return false;
-    const layout = pages orelse return false;
     const buffer = staging orelse return false;
-    if (page >= page_count) return false;
-    layout.blit(bound, page, buffer);
+    if (screen == null or page >= page_count) return false;
+    screen.?.fillPage(page, buffer) catch return false;
     return true;
 }
 
@@ -207,12 +203,12 @@ fn run(context: *anyopaque, token: u64) callconv(.c) i32 {
     return if (token <= std.math.maxInt(u32) and write(@intCast(token))) 0 else -1;
 }
 
-/// Describes a worker submission that rotates staging into the frame's page and releases it.
+/// Describes a worker submission that turns staging into the frame's page and releases it.
 pub fn submission(held: *Frame) request_types.Submission {
     return .{ .run = run, .token = held.page, .context = @ptrCast(held), .complete = releaseFrame };
 }
 
-/// Rotates staging into the frame's page synchronously, releases the frame, and reports the outcome.
+/// Turns staging into the frame's page synchronously, releases the frame, and reports the outcome.
 pub fn present(held: *Frame) Status {
     defer releaseStaging();
     if (!displayReady()) return .unavailable;

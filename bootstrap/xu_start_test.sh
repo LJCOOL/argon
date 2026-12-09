@@ -97,23 +97,6 @@ run_start
 ! grep -q '^probe ' "$EVENTS" || fail 'probe ran again with its log present'
 contains 'supervisor ARGON_PROFILE=' "$EVENTS"
 
-# The RGA spike runs once, before the supervisor, while its log is absent.
-prepare start-rga
-mkdir -p "$ARGON_ROOT/boot/xu"
-cat > "$ARGON_ROOT/boot/xu/rga-spike" <<'INNER'
-#!/bin/sh
-printf 'rga\n' >> "$EVENTS"
-printf 'rga-spike end\n'
-INNER
-chmod 755 "$ARGON_ROOT/boot/xu/rga-spike"
-run_start
-contains 'rga-spike end' "$ARGON_ROOT/.logs/xu-rga2.txt"
-before 'rga' 'supervisor ' "$EVENTS"
-contains 'rga-spike-exit status=0' "$LOG"
-: > "$EVENTS"
-run_start
-! grep -q '^rga$' "$EVENTS" || fail 'rga spike ran again with its log present'
-
 # The real supervisor must know the XU profile. It finds no release on an empty card and
 # powers off through a fake busybox, which keeps the host untouched.
 prepare real-supervisor

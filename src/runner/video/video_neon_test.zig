@@ -417,11 +417,7 @@ test "NEON fallback lookups and staging follow each orientation" {
         var cols: [4]u32 = undefined;
         var rows: [1]u32 = undefined;
         try std.testing.expect(subject.fillNeonFallbackLutsFor(orientation, &cols, &rows, 4, 1, 4, 1));
-        const expected_cols = switch (orientation) {
-            .rotated_180 => [_]u32{ 3, 2, 1, 0 },
-            .upright => [_]u32{ 0, 1, 2, 3 },
-            else => unreachable,
-        };
+        const expected_cols = if (comptime device.panel_order.reversesColumns(orientation)) [_]u32{ 3, 2, 1, 0 } else [_]u32{ 0, 1, 2, 3 };
         try std.testing.expectEqualSlices(u32, &expected_cols, &cols);
 
         var source: [8]u8 align(@alignOf(u16)) = .{
@@ -444,11 +440,7 @@ test "NEON fallback lookups and staging follow each orientation" {
             .col_lut = &col_lut,
             .row_lut = &row_lut,
         }));
-        const top_left = switch (orientation) {
-            .rotated_180 => destination[(device.config.screen_height - 1) * stride + stride - 2],
-            .upright => destination[0],
-            else => unreachable,
-        };
+        const top_left = if (comptime device.panel_order.reversesRows(orientation)) destination[(device.config.screen_height - 1) * stride + stride - 2] else destination[0];
         try std.testing.expectEqual(@as(u32, 0xffff0000), top_left);
     }
 }

@@ -67,15 +67,12 @@ test "reset clears a pending raw snapshot" {
 }
 
 test "physical column lookup follows each orientation" {
-    inline for ([_]device.PanelOrientation{ .upright, .rotated_180 }) |orientation| {
+    // Quarter-turned panels' presenters turn whole logical frames, so their lookup stays logical.
+    inline for ([_]device.PanelOrientation{ .upright, .rotated_180, .rotated_90, .rotated_270 }) |orientation| {
         const logical = [_]u32{ 10, 20, 30, 40 };
         var physical: [4]u32 = undefined;
         scale.fillPhysicalColumnLut(orientation, &physical, &logical, 4);
-        const expected = switch (orientation) {
-            .rotated_180 => [_]u32{ 40, 30, 20, 10 },
-            .upright => [_]u32{ 10, 20, 30, 40 },
-            else => unreachable,
-        };
+        const expected = if (orientation == .rotated_180) [_]u32{ 40, 30, 20, 10 } else [_]u32{ 10, 20, 30, 40 };
         try std.testing.expectEqualSlices(u32, &expected, &physical);
     }
 }

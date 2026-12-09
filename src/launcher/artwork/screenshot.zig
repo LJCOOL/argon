@@ -256,9 +256,21 @@ fn loadScreenshotBgFor(comptime panel: device.PanelOrientation, allocator: std.m
         const r8: u8 = (r5 << 3) | (r5 >> 2);
         const g8: u8 = (g6 << 2) | (g6 >> 4);
         const b8: u8 = (b5 << 3) | (b5 >> 2);
-        buf[device.panel_order.index(panel, i, buf.len)] = blendedPixel(r8, g8, b8, background, need_dim);
+        buf[legacyLogicalIndex(panel, i, buf.len)] = blendedPixel(r8, g8, b8, background, need_dim);
     }
     return true;
+}
+
+/// Maps a legacy capture's panel-order pixel index to its logical index.
+fn legacyLogicalIndex(comptime panel: device.PanelOrientation, physical: usize, len: usize) usize {
+    const w = device.config.screen_width;
+    const h = device.config.screen_height;
+    return switch (panel) {
+        .upright, .rotated_180 => device.panel_order.index(panel, physical, len),
+        // A quarter-turned panel's rows are `h` pixels wide; invert `panel_order.point`.
+        .rotated_90 => (h - 1 - physical % h) * w + physical / h,
+        .rotated_270 => (physical % h) * w + (w - 1 - physical / h),
+    };
 }
 
 /// Returns `name` without its final extension.

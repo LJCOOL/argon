@@ -64,3 +64,21 @@ pub fn copyBack(comptime o: PanelOrientation, src: []const u32, src_stride_px: u
         }
     }
 }
+
+/// Builds physical row `py` of the panel-order image of a tight upright `src_w` by `src_h` frame.
+/// `dst` holds at least the physical width; used where rows are written one at a time.
+pub fn panelRow(comptime o: PanelOrientation, src: []const u32, src_w: u32, src_h: u32, py: u32, dst: []u32) void {
+    const phys = panel_order.physicalSize(o, src_w, src_h);
+    std.debug.assert(py < phys.h and dst.len >= phys.w);
+    for (dst[0..phys.w], 0..) |*out, i| {
+        const px: u32 = @intCast(i);
+        // Inverts `panel_order.point`.
+        const x: u32, const y: u32 = switch (o) {
+            .upright => .{ px, py },
+            .rotated_180 => .{ src_w - 1 - px, src_h - 1 - py },
+            .rotated_90 => .{ py, src_h - 1 - px },
+            .rotated_270 => .{ src_w - 1 - py, px },
+        };
+        out.* = src[@as(usize, y) * src_w + x];
+    }
+}

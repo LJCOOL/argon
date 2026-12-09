@@ -287,11 +287,7 @@ test "scanline rows follow panel orientation with an offset" {
 
         subject.TestAccess.fillScanlineRowsFor(orientation, rows[0..], 6, 1, 4, &row_lut);
 
-        const expected = switch (orientation) {
-            .rotated_180 => [_]u32{ 0, 13, 12, 11, 10, 0 },
-            .upright => [_]u32{ 0, 10, 11, 12, 13, 0 },
-            else => unreachable,
-        };
+        const expected = if (comptime device.panel_order.reversesRows(orientation)) [_]u32{ 0, 13, 12, 11, 10, 0 } else [_]u32{ 0, 10, 11, 12, 13, 0 };
         try std.testing.expectEqualSlices(u32, &expected, &rows);
     }
 }

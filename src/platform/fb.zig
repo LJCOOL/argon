@@ -279,6 +279,9 @@ pub const HwCompleteFn = *const fn () callconv(.c) void;
 /// Receives a worker-owned job copy; the pointer remains valid only during the callback.
 pub const HwJobFn = *const fn (job: *anyopaque) callconv(.c) void;
 
+/// Copies `source` into one mapped framebuffer page of `page_offset` bytes in; `page.len` is the page stride.
+pub const PageCopyFn = *const fn (source: []const u8, page: []u8, page_offset: usize) bool;
+
 /// Describes one software or hardware frame submission.
 pub const BlitJob = struct {
     /// Points to caller-owned source bytes.
@@ -293,6 +296,9 @@ pub const BlitJob = struct {
     copy_dst_stride: usize = 0,
     /// Turns explicitly laid-out 32 bpp rows by 180 degrees while copying: an upright logical page lands on a rotated panel in the same pass.
     copy_rotate_180: bool = false,
+    /// Writes the whole source into one mapped page in its own layout (a turned panel's display copy);
+    /// takes precedence over the row copy. Returns false to drop the frame.
+    copy_page: ?PageCopyFn = null,
     /// Gives the source physical address for a contextual hardware submission.
     hw_src_padd: u64 = 0,
     /// Optionally executes a complete ordered hardware plan.
@@ -640,6 +646,24 @@ pub const BlitThread = struct {
 
         const mmap_base = self.mmap_ptr.?;
         const stride = self.mmap_page_stride;
+        if (job.copy_page) |copy_page| {
+            const page_offset = std.math.mul(usize, @as(usize, page), stride) catch {
+                invokeComplete(&job);
+                return;
+            };
+            const page_end = std.math.add(usize, page_offset, stride) catch {
+                invokeComplete(&job);
+                return;
+            };
+            if (stride == 0 or page_end > self.mmap_size or !copy_page(job.ptr[0..job.len], mmap_base[page_offset..page_end], page_offset)) {
+                invokeComplete(&job);
+                return;
+            }
+            if (comptime builtin.cpu.arch.isArm()) asm volatile ("dsb sy" ::: .{ .memory = true });
+            self.queueFlip(page, job);
+            _ = self.flipOnce();
+            return;
+        }
         const explicit_rows = job.copy_row_bytes != 0 or job.copy_row_count != 0 or job.copy_dst_stride != 0;
         if (explicit_rows) {
             if (job.copy_row_bytes == 0 or job.copy_row_count == 0 or job.copy_dst_stride < job.copy_row_bytes or

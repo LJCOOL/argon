@@ -113,6 +113,45 @@ test "BlitThread turns an upright page by a half turn in the same row copy" {
     try std.testing.expectEqualSlices(u8, &.{ 0xee, 0xee }, mapped[38..40]);
 }
 
+var test_page_copy_offset: usize = 0;
+
+fn testPageCopy(source: []const u8, page: []u8, page_offset: usize) bool {
+    test_page_copy_offset = page_offset;
+    // Stands in for a display turn: writes the source reversed bytewise into the page.
+    for (source, 0..) |byte, i| page[page.len - 1 - i] = byte;
+    return true;
+}
+
+fn refusePageCopy(source: []const u8, page: []u8, page_offset: usize) bool {
+    _ = .{ source, page, page_offset };
+    return false;
+}
+
+test "BlitThread hands the whole page to a page copy instead of copying rows" {
+    const source = [_]u8{ 1, 2, 3, 4 };
+    var mapped = [_]u8{0xee} ** 16;
+    var info: FbVarScreenInfo = std.mem.zeroes(FbVarScreenInfo);
+    info.yres = 2;
+    var worker = BlitThread{
+        .io = std.testing.io,
+        .fd = -1,
+        .var_info = info,
+        .mmap_ptr = &mapped,
+        .mmap_size = mapped.len,
+        .mmap_page_stride = 8,
+    };
+
+    executeJob(&worker, .{ .ptr = &source, .len = source.len, .copy_page = testPageCopy }, 1);
+    try std.testing.expectEqual(@as(usize, 8), test_page_copy_offset);
+    try std.testing.expectEqualSlices(u8, &.{ 0xee, 0xee, 0xee, 0xee, 4, 3, 2, 1 }, mapped[8..16]);
+    try std.testing.expectEqualSlices(u8, &([_]u8{0xee} ** 8), mapped[0..8]);
+
+    // A refused copy drops the frame without touching the page.
+    @memset(&mapped, 0xee);
+    executeJob(&worker, .{ .ptr = &source, .len = source.len, .copy_page = refusePageCopy }, 0);
+    try std.testing.expectEqualSlices(u8, &([_]u8{0xee} ** 16), &mapped);
+}
+
 test "row reversal covers the four-pixel steps and the tail" {
     const source = [_]u32{ 1, 2, 3, 4, 5, 6, 7 };
     var destination = [_]u32{0} ** 7;

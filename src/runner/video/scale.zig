@@ -53,10 +53,15 @@ fn applyIntegerRect(state: *video_state.ScaleState, src_w: u32, src_h: u32) void
     state.crop_y = (state.full_h - rect.draw_h) / 2;
 }
 
-/// Fills a physical-order column lookup from the logical-order lookup for `draw_w` columns.
+/// Fills the column lookup in the order a presenter's panel scans a frame row from the logical-order
+/// lookup for `draw_w` columns. Only a half turn reverses it; a quarter-turned panel's presenter turns
+/// whole logical frames, so it keeps logical order.
 pub fn fillPhysicalColumnLut(comptime orientation: device.PanelOrientation, physical: []u32, logical: []const u32, draw_w: u32) void {
-    var column: u32 = 0;
-    while (column < draw_w) : (column += 1) physical[column] = logical[device.panel_order.index(orientation, column, draw_w)];
+    if (comptime !device.panel_order.reversesColumns(orientation)) {
+        @memcpy(physical[0..draw_w], logical[0..draw_w]);
+        return;
+    }
+    for (physical[0..draw_w], 0..) |*column, i| column.* = logical[draw_w - 1 - i];
 }
 
 /// Refreshes lookup tables when dimensions change.

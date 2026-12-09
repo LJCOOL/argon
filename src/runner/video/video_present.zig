@@ -154,55 +154,85 @@ pub fn tryPresentTransitionFrame() bool {
 
 /// Turn the display applies to an upright runner page on its way to the panel.
 const panel_orientation = device.config.panel_orientation;
+const logical_width: u32 = device.config.screen_width;
+const logical_height: u32 = device.config.screen_height;
+/// Panel geometry of one framebuffer page; a quarter turn swaps the logical width and height.
+const physical = device.panel_order.physicalSize(panel_orientation, logical_width, logical_height);
+
+/// How the panel turn reaches a framebuffer page.
+const PageCopy = enum {
+    /// Row copies: the panel is upright.
+    rows,
+    /// Reversed row copies, bottom row first: a half turn folds into the row copy.
+    rows_reversed,
+    /// The display's page writer: its hardware rotator, or one CPU pass if that fails.
+    display,
+};
+
+const page_copy: PageCopy = switch (panel_orientation) {
+    .upright => .rows,
+    .rotated_180 => .rows_reversed,
+    .rotated_90, .rotated_270 => .display,
+};
+
+/// Writes an upright logical page into a mapped framebuffer page through the display.
+fn displayPageCopy(source: []const u8, page: []u8, page_offset: usize) bool {
+    const pixels: usize = @as(usize, logical_width) * logical_height;
+    if (source.len < pixels * 4 or page.len % 4 != 0) return false;
+    const line_length = video_state.current().framebuffer.fb_line_length;
+    if (line_length < physical.w * 4 or line_length % 4 != 0) return false;
+    const stride_px = line_length / 4;
+    if (page.len < @as(usize, line_length) * physical.h) return false;
+    const src: []const u32 = @alignCast(std.mem.bytesAsSlice(u32, source[0 .. pixels * 4]));
+    const dst: []u32 = @alignCast(std.mem.bytesAsSlice(u32, page));
+    device.display.writePage(panel_orientation, device.displayRotator(), src, logical_width, logical_height, dst, stride_px, page_offset);
+    return true;
+}
 
 /// Copies an upright logical software page to the display in panel order and pans to page zero.
 pub fn presentSoftwareBuffer(back: u32) void {
     const framebuffer = &video_state.current().framebuffer;
     if (framebuffer.fb_fd < 0 or back >= NUM_PAGES) return;
-    // A device whose panel is turned from the logical screen rotates the page itself.
-    if (comptime @hasDecl(device, "presentLogicalFrame") and @TypeOf(device.presentLogicalFrame) != void) {
-        if (device.presentLogicalFrame(framebuffer.fb_fd, framebuffer.pixel_bufs[back][0..])) |shown| framebuffer.db_page = shown;
-        return;
-    }
-    const width = device.config.screen_width;
-    const height = device.config.screen_height;
-    const row_bytes = width * device.config.bytes_per_pixel;
+    const logical_row_bytes = logical_width * device.config.bytes_per_pixel;
+    const row_bytes = physical.w * device.config.bytes_per_pixel;
     const line_length = if (framebuffer.fb_line_length >= row_bytes)
         @as(usize, framebuffer.fb_line_length)
     else
         row_bytes;
-    const mapped_bytes = std.math.mul(usize, line_length, @as(usize, height)) catch return;
+    const mapped_bytes = std.math.mul(usize, line_length, @as(usize, physical.h)) catch return;
+    const source = framebuffer.pixel_bufs[back][0..];
     if (framebuffer.mmap_ptr) |ptr| {
         if (framebuffer.mmap_size != 0 and mapped_bytes > framebuffer.mmap_size) return;
-        if (comptime panel_orientation == .upright) {
-            var row: usize = 0;
-            while (row < height) : (row += 1) {
-                @memcpy(
-                    ptr[row * line_length ..][0..row_bytes],
-                    framebuffer.pixel_bufs[back][row * row_bytes ..][0..row_bytes],
-                );
-            }
-        } else {
-            // One pass: the display's rotate copy replaces the row memcpy.
-            const aligned: [*]align(4) u8 = @alignCast(ptr);
-            const destination = std.mem.bytesAsSlice(u32, aligned[0..mapped_bytes]);
-            const source = std.mem.bytesAsSlice(u32, framebuffer.pixel_bufs[back][0..]);
-            device.display.rotate.copy(panel_orientation, source, width, height, destination, @intCast(line_length / 4));
+        switch (page_copy) {
+            .rows => for (0..logical_height) |row| {
+                @memcpy(ptr[row * line_length ..][0..row_bytes], source[row * logical_row_bytes ..][0..logical_row_bytes]);
+            },
+            // One pass: each row lands reversed on the mirrored row, four pixels per step.
+            .rows_reversed => for (0..logical_height) |row| {
+                fb_mod.copyRowReversed(ptr[(logical_height - 1 - row) * line_length ..][0..row_bytes], source[row * logical_row_bytes ..][0..logical_row_bytes]);
+            },
+            .display => if (!displayPageCopy(source, ptr[0..mapped_bytes], 0)) return,
         }
         if (comptime builtin.cpu.arch == .arm or builtin.cpu.arch == .aarch64) {
             asm volatile ("dsb sy" ::: .{ .memory = true });
         }
     } else {
-        var reversed_row: [row_bytes]u8 = undefined;
-        var row: usize = 0;
-        while (row < height) : (row += 1) {
-            const source = framebuffer.pixel_bufs[back][row * row_bytes ..][0..row_bytes];
-            const physical_row = if (comptime panel_orientation == .upright) row else height - 1 - row;
-            const bytes: []const u8 = if (comptime panel_orientation == .upright) source else blk: {
-                fb_mod.copyRowReversed(&reversed_row, source);
-                break :blk &reversed_row;
+        var panel_row: [@as(usize, @max(logical_width, logical_height)) * 4]u8 align(4) = undefined;
+        for (0..physical.h) |row| {
+            const bytes: []const u8 = switch (page_copy) {
+                .rows => source[row * row_bytes ..][0..row_bytes],
+                .rows_reversed => blk: {
+                    fb_mod.copyRowReversed(panel_row[0..row_bytes], source[(physical.h - 1 - row) * row_bytes ..][0..row_bytes]);
+                    break :blk panel_row[0..row_bytes];
+                },
+                .display => blk: {
+                    const words: []u32 = @alignCast(std.mem.bytesAsSlice(u32, panel_row[0..row_bytes]));
+                    const pixels: []const u32 = @alignCast(std.mem.bytesAsSlice(u32, source));
+                    device.display.rotate.panelRow(panel_orientation, pixels, logical_width, logical_height, @intCast(row), words);
+                    break :blk panel_row[0..row_bytes];
+                },
             };
-            _ = linux.pwrite(framebuffer.fb_fd, bytes.ptr, row_bytes, @intCast(physical_row * line_length));
+            _ = linux.pwrite(framebuffer.fb_fd, bytes.ptr, row_bytes, @intCast(row * line_length));
         }
     }
     if (framebuffer.db_var_info.yres_virtual > framebuffer.db_var_info.yres) {
@@ -211,33 +241,26 @@ pub fn presentSoftwareBuffer(back: u32) void {
     framebuffer.db_page = 0;
 }
 
-fn rotatesHalfTurn() bool {
-    return switch (panel_orientation) {
-        .upright => false,
-        .rotated_180 => true,
-        // Quarter-turn panels present through `presentLogicalFrame` until they move onto the display.
-        .rotated_90, .rotated_270 => @compileError("quarter-turn panels present through presentLogicalFrame"),
-    };
-}
-
 /// Queues an upright software page for the blit worker, which turns it to panel order while copying, or presents it directly; optionally captures a screenshot.
 pub fn submitVideoBuffer(back: u32, capture_screenshot: bool) void {
     const framebuffer = &video_state.current().framebuffer;
     if (capture_screenshot) screenshot.capturePendingSoftwareFrame(back);
-    // The blit worker copies rows unrotated, so a turned panel presents synchronously.
-    if (comptime @hasDecl(device, "presentLogicalFrame") and @TypeOf(device.presentLogicalFrame) != void) return presentSoftwareBuffer(back);
     if (framebuffer.db_enabled and framebuffer.mmap_ptr != null) {
         asm volatile ("dsb sy" ::: .{ .memory = true });
         const drain_word = @as(*volatile u32, @ptrCast(@alignCast(&framebuffer.pixel_bufs[back])));
         _ = drain_word.*;
-        framebuffer.blit_thread.submit(back, .{
-            .ptr = &framebuffer.pixel_bufs[back],
-            .len = buf_size,
-            .copy_row_bytes = device.config.screen_width * device.config.bytes_per_pixel,
-            .copy_row_count = device.config.screen_height,
-            .copy_dst_stride = framebuffer.fb_line_length,
-            .copy_rotate_180 = comptime rotatesHalfTurn(),
-        });
+        var job: fb_mod.BlitJob = .{ .ptr = &framebuffer.pixel_bufs[back], .len = buf_size };
+        switch (page_copy) {
+            .rows, .rows_reversed => {
+                job.copy_row_bytes = logical_width * device.config.bytes_per_pixel;
+                job.copy_row_count = logical_height;
+                job.copy_dst_stride = framebuffer.fb_line_length;
+                job.copy_rotate_180 = page_copy == .rows_reversed;
+            },
+            // The worker hands the whole page to the display, which turns it in one rotator pass.
+            .display => job.copy_page = displayPageCopy,
+        }
+        framebuffer.blit_thread.submit(back, job);
         framebuffer.db_page = back;
         return;
     }

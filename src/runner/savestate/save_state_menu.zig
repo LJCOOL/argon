@@ -723,20 +723,12 @@ fn savedStateFileRemains(path: [:0]const u8) bool {
 
 /// Indexes the upright canvas; the runner display turns the page for the panel.
 fn physicalIndex(width: u32, height: u32, logical_x: u32, logical_y: u32) usize {
-    return physicalIndexFor(.upright, width, height, logical_x, logical_y);
+    _ = height;
+    return @as(usize, logical_y) * width + logical_x;
 }
 
-fn physicalIndexFor(comptime orientation: device.PanelOrientation, width: u32, height: u32, logical_x: u32, logical_y: u32) usize {
-    const physical = device.panel_order.point(orientation, logical_x, logical_y, width, height);
-    return @as(usize, physical.y) * width + physical.x;
-}
-
+/// Nearest-neighbour scale into the upright canvas with source columns resolved once per blit and one division per row, like the launcher coverflow's row blits; ARMv7 has no 64-bit divide, so per-pixel division stalls three-card frames.
 fn blitScaled(destination: []u32, width: u32, height: u32, source: []const u32, source_width: u32, source_height: u32, x: i32, y: i32, draw_width: u32, draw_height: u32) void {
-    blitScaledFor(.upright, destination, width, height, source, source_width, source_height, x, y, draw_width, draw_height);
-}
-
-/// Nearest-neighbour scale with source columns resolved once per blit and one division per row, like the launcher coverflow's row blits; ARMv7 has no 64-bit divide, so per-pixel division stalls three-card frames.
-fn blitScaledFor(comptime orientation: device.PanelOrientation, destination: []u32, width: u32, height: u32, source: []const u32, source_width: u32, source_height: u32, x: i32, y: i32, draw_width: u32, draw_height: u32) void {
     if (source_width == 0 or source_height == 0 or draw_width == 0 or draw_height == 0) return;
     const left: i64 = @max(0, x);
     const top: i64 = @max(0, y);
@@ -758,16 +750,8 @@ fn blitScaledFor(comptime orientation: device.PanelOrientation, destination: []u
         const source_offset_y: u64 = @intCast(destination_y - @as(i64, y));
         const source_y: u32 = @intCast(@min(@as(u64, source_height - 1), source_offset_y * source_height / draw_height));
         const source_row = source[@as(usize, source_y) * source_width ..][0..source_width];
-        const row_start = physicalIndexFor(orientation, width, height, @intCast(left), @intCast(destination_y));
-        switch (orientation) {
-            .upright => for (destination[row_start..][0..span], source_columns) |*pixel, column| {
-                pixel.* = source_row[column];
-            },
-            .rotated_180 => for (source_columns, 0..) |column, i| {
-                destination[row_start - i] = source_row[column];
-            },
-            .rotated_90, .rotated_270 => @compileError("quarter-turn panels use the xu_mini_m presenter"),
-        }
+        const row_start = physicalIndex(width, height, @intCast(left), @intCast(destination_y));
+        for (destination[row_start..][0..span], source_columns) |*pixel, column| pixel.* = source_row[column];
     }
 }
 
@@ -859,9 +843,7 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
     /// Provides the original declaration for regression tests.
     pub const physicalIndex = ModuleTestOwner.physicalIndex;
     /// Provides the original declaration for regression tests.
-    pub const physicalIndexFor = ModuleTestOwner.physicalIndexFor;
-    /// Provides the original declaration for regression tests.
-    pub const blitScaledFor = ModuleTestOwner.blitScaledFor;
+    pub const blitScaled = ModuleTestOwner.blitScaled;
     /// Provides the original declaration for regression tests.
     pub const preview_height = ModuleTestOwner.preview_height;
     /// Provides the original declaration for regression tests.

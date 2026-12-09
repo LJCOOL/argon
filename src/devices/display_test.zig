@@ -259,3 +259,40 @@ test "hardware rotator receives the logical size and the back page offset" {
         try std.testing.expectEqual(@as(usize, 0), hw.last_offset);
     }
 }
+
+test "fillPage turns a frame into the named page without panning" {
+    const allocator = std.testing.allocator;
+    inline for (orientations) |o| {
+        var fake = try FakeFb.create(allocator, o, 3);
+        defer fake.destroy(allocator);
+        var d = try display.Display(o).openFb(fake.fb(), null);
+        defer d.close();
+        try std.testing.expectEqual(@as(u32, 3), d.pageCount());
+        const src = try pattern(allocator, 17);
+        defer allocator.free(src);
+        try d.fillPage(2, src);
+        try expectRotated(o, &fake, 2, src);
+        try std.testing.expectEqual(@as(u32, 0), fake.pans);
+        try std.testing.expectError(error.WriteFailed, d.fillPage(3, src));
+        try std.testing.expectError(error.FrameSize, d.fillPage(0, src[1..]));
+    }
+}
+
+test "writePage prefers the rotator and falls back to one CPU pass" {
+    const allocator = std.testing.allocator;
+    inline for (orientations) |o| {
+        var fake = try FakeFb.create(allocator, o, 2);
+        defer fake.destroy(allocator);
+        const src = try pattern(allocator, 19);
+        defer allocator.free(src);
+        const page: []u32 = @alignCast(std.mem.bytesAsSlice(u32, fake.mapped[fake.page_bytes..][0..fake.page_bytes]));
+        var hw: FakeRotator = .{ .accept = true };
+        display.writePage(o, hw.rotator(), src, W, H, page, fake.phys_w, fake.page_bytes);
+        try std.testing.expectEqual(@as(u32, 1), hw.calls);
+        try std.testing.expectEqual(fake.page_bytes, hw.last_offset);
+        for (fake.page(1)) |v| try std.testing.expectEqual(@as(u32, 0xabcdef01), v);
+        var refusing: FakeRotator = .{ .accept = false };
+        display.writePage(o, refusing.rotator(), src, W, H, page, fake.phys_w, fake.page_bytes);
+        try expectRotated(o, &fake, 1, src);
+    }
+}

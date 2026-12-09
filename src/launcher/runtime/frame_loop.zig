@@ -650,15 +650,6 @@ pub const FrameLoop = struct {
 
         // The worker may still publish db_page for an in-flight hardware job after the fallback begins.
         if (self.deps.presenter) |presenter| presenter.waitForIdle();
-        // XU keeps its interim quarter-turn hook until its display takes the turn.
-        if (comptime @hasDecl(device, "presentLogicalFrame") and @TypeOf(device.presentLogicalFrame) != void) {
-            const shown = device.presentLogicalFrame(self.deps.fd_int, std.mem.sliceAsBytes(target.pixels)) orelse {
-                log.err("fb write failed");
-                return error.FramebufferWriteFailed;
-            };
-            if (self.deps.db_enabled) self.deps.db_page.* = shown;
-            return null;
-        }
         if (!self.deps.db_enabled) input_mod.waitForVsync(self.deps.fd_int);
         // The display applies the panel's turn while copying into the back page, then pans.
         self.deps.display.presentShared(target.pixels, self.deps.db_page) catch {

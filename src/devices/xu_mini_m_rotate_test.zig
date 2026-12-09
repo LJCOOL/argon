@@ -1,5 +1,5 @@
 const std = @import("std");
-const rotate_blit = @import("xu_mini_m/rotate_blit.zig");
+const rotate = @import("display/rotate.zig");
 const panel_order = @import("panel_order.zig");
 
 const W: u32 = 640;
@@ -23,7 +23,7 @@ fn checkQuarterTurn(comptime o: anytype) !void {
     const dst = try allocator.alloc(u32, phys.w * phys.h);
     defer allocator.free(dst);
     @memset(dst, 0xdeadbeef);
-    rotate_blit.copy(o, src, W, H, dst, phys.w);
+    rotate.copy(o, src, W, H, dst, phys.w);
     for (samples) |s| {
         const p = panel_order.point(o, s[0], s[1], W, H);
         try std.testing.expectEqual(s[1] * W + s[0], dst[p.y * phys.w + p.x]);
@@ -56,7 +56,7 @@ test "stride wider than width leaves padding untouched" {
     const dst = try allocator.alloc(u32, stride * W);
     defer allocator.free(dst);
     @memset(dst, 0xa5a5a5a5);
-    rotate_blit.copy(.rotated_90, src, W, H, dst, stride);
+    rotate.copy(.rotated_90, src, W, H, dst, stride);
     for (0..W) |row| {
         for (H..stride) |col| try std.testing.expectEqual(@as(u32, 0xa5a5a5a5), dst[row * stride + col]);
     }
@@ -68,10 +68,28 @@ test "upright and 180 copy with stride" {
     const allocator = std.testing.allocator;
     const src = [_]u32{ 1, 2, 3, 4, 5, 6 };
     var dst = [_]u32{0} ** 8;
-    rotate_blit.copy(.upright, &src, 3, 2, &dst, 4);
+    rotate.copy(.upright, &src, 3, 2, &dst, 4);
     try std.testing.expectEqualSlices(u32, &.{ 1, 2, 3, 0, 4, 5, 6, 0 }, &dst);
     dst = [_]u32{0} ** 8;
-    rotate_blit.copy(.rotated_180, &src, 3, 2, &dst, 4);
+    rotate.copy(.rotated_180, &src, 3, 2, &dst, 4);
     try std.testing.expectEqualSlices(u32, &.{ 6, 5, 4, 0, 3, 2, 1, 0 }, &dst);
     _ = allocator;
+}
+
+test "panel rows match the one-pass copy for every orientation" {
+    const allocator = std.testing.allocator;
+    const src = try pattern(allocator);
+    defer allocator.free(src);
+    inline for (.{ .upright, .rotated_180, .rotated_90, .rotated_270 }) |o| {
+        const phys = panel_order.physicalSize(o, W, H);
+        const full = try allocator.alloc(u32, phys.w * phys.h);
+        defer allocator.free(full);
+        rotate.copy(o, src, W, H, full, phys.w);
+        const row = try allocator.alloc(u32, phys.w);
+        defer allocator.free(row);
+        for ([_]u32{ 0, 1, phys.h / 2, phys.h - 1 }) |py| {
+            rotate.panelRow(o, src, W, H, py, row);
+            try std.testing.expectEqualSlices(u32, full[py * phys.w ..][0..phys.w], row);
+        }
+    }
 }

@@ -207,12 +207,13 @@ pub fn renderCorePreviewWithSettings(
     return composeWithSettings(allocator, destination, rect, frame, settings);
 }
 
-/// Maps a logical column to its physical panel column, matching in-game LCD stripe phase.
+/// Maps a logical column to the column that sets the LCD stripe phase, matching in-game output.
+/// GPU presenters draw the mask in panel columns; a quarter-turned panel's columns run along logical
+/// rows, so there the stripes follow logical columns and stay vertical on screen.
 fn panelColumn(comptime panel: device.PanelOrientation, x: u32, width: u32) u32 {
     return switch (panel) {
-        .upright => x,
+        .upright, .rotated_90, .rotated_270 => x,
         .rotated_180 => width - 1 - x,
-        .rotated_90, .rotated_270 => @compileError("quarter-turn panels use the xu_mini_m presenter"),
     };
 }
 

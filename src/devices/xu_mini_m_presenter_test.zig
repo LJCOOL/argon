@@ -6,12 +6,12 @@ const frame_request = @import("frame_request.zig");
 const fb_presenter = @import("xu_mini_m/fb_presenter.zig");
 const fb_frame_presenter = @import("xu_mini_m/fb_frame_presenter.zig");
 const heap_display_memory = @import("xu_mini_m/heap_display_memory.zig");
-const rotate_blit = @import("xu_mini_m/rotate_blit.zig");
-const fb_seam = @import("xu_mini_m/fb_seam.zig");
+const display = @import("display/display.zig");
+const xu = @import("xu_mini_m.zig");
 
-const W = rotate_blit.logical_width;
-const H = rotate_blit.logical_height;
-const O = rotate_blit.panel_orientation;
+const W = xu.config.screen_width;
+const H = xu.config.screen_height;
+const O = xu.config.panel_orientation;
 const PHYS = panel_order.physicalSize(O, W, H);
 const PAGE_BYTES: usize = @as(usize, PHYS.w) * 4 * PHYS.h;
 
@@ -53,7 +53,7 @@ const FakeFb = struct {
         return true;
     }
 
-    fn fb(self: *FakeFb) fb_seam.Fb {
+    fn fb(self: *FakeFb) display.Fb {
         return .{ .context = self, .getVarFn = getVar, .panFn = pan, .mapped = self.mapped, .line_length = PHYS.w * 4 };
     }
 
@@ -284,31 +284,25 @@ test "contract satisfied" {
     try std.testing.expect(fb_frame_presenter.composes_pages);
 }
 
-test "software path frame lands rotated and pans" {
-    const software_present = @import("xu_mini_m/software_present.zig");
+test "launcher presenter turns frames onto the panel and pans" {
     const allocator = std.testing.allocator;
     var fake = try FakeFb.create(allocator, 2);
     defer fake.destroy(allocator);
-    software_present.withFb(fake.fb());
-    defer software_present.withFb(null);
+    var presenter = fb_presenter.Presenter.initWithFb(allocator, std.testing.io, fake.fb());
+    defer presenter.deinit();
+    presenter.start();
+    try std.testing.expect(presenter.enabled());
 
-    const logical = try allocator.alloc(u32, W * H);
-    defer allocator.free(logical);
-    fillPattern(logical, 0);
-    try std.testing.expectEqual(@as(?u1, 1), software_present.presentLogicalFrame(-1, std.mem.sliceAsBytes(logical)));
+    const lease = presenter.acquire() orelse return error.NoLease;
+    fillPattern(lease.pixels, 0);
+    try std.testing.expect(presenter.submit(lease, submitInfo()));
     try std.testing.expectEqual(@as(u32, 0xff000000) | (479 * W + 639), fake.pixel(1, 639, 479));
+    try std.testing.expectEqual(@as(u32, 0xff000000) | (2 * W + 3), fake.pixel(1, 3, 2));
     try std.testing.expectEqual(PHYS.h, fake.last_yoffset);
+}
 
-    fillPattern(logical, 5);
-    try std.testing.expectEqual(@as(?u1, 0), software_present.presentLogicalFrame(-1, std.mem.sliceAsBytes(logical)));
-    try std.testing.expectEqual(@as(u32, 0xff000000) | (2 * W + 3 + 5), fake.pixel(0, 3, 2));
-
-    // Single-buffered framebuffer: no pan, writes land in the shown page.
-    var flat = try FakeFb.create(allocator, 1);
-    defer flat.destroy(allocator);
-    software_present.withFb(flat.fb());
-    try std.testing.expectEqual(@as(?u1, 0), software_present.presentLogicalFrame(-1, std.mem.sliceAsBytes(logical)));
-    try std.testing.expectEqual(@as(u32, 0xff000000) | (W + 1 + 5), flat.pixel(0, 1, 1));
-    try std.testing.expectEqual(@as(u32, 0), flat.pans);
-    try std.testing.expect(software_present.presentLogicalFrame(-1, std.mem.sliceAsBytes(logical)[0..16]) == null);
+test "XU config turns the logical screen a quarter turn onto the panel" {
+    try std.testing.expectEqual(.rotated_90, O);
+    try std.testing.expectEqual(@as(u32, 480), PHYS.w);
+    try std.testing.expectEqual(@as(u32, 640), PHYS.h);
 }

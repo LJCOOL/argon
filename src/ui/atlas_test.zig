@@ -38,21 +38,12 @@ test "unsupported and fractional sizes have no atlas" {
     try std.testing.expect(findAtlas(.bold, std.math.nan(f64)) == null);
 }
 
-test "logical pixel coordinates reach the same output in both presentation paths" {
+test "every pixel target stores logical coordinates" {
     const width: u32 = 752;
     const height: u32 = 560;
     const logical = PixelPosition{ .x = 17, .y = 23 };
-
-    const software_source = sourcePixelPosition(.software, width, height, logical.x, logical.y);
-    const hardware_source = sourcePixelPosition(.hardware, width, height, logical.x, logical.y);
-
-    try std.testing.expectEqual(PixelPosition{ .x = 734, .y = 536 }, software_source);
-    try std.testing.expectEqual(logical, hardware_source);
-    try std.testing.expectEqual(software_source, PixelPosition{
-        .x = @as(i32, width) - hardware_source.x - 1,
-        .y = @as(i32, height) - hardware_source.y - 1,
-    });
-    try std.testing.expectEqual(PixelPosition{ .x = 502, .y = 180 }, sourceRectOrigin(.software, width, height, 10, 20, 240, 360));
+    try std.testing.expectEqual(logical, sourcePixelPosition(.hardware, width, height, logical.x, logical.y));
+    try std.testing.expectEqual(logical, sourcePixelPosition(.foreground, width, height, logical.x, logical.y));
     try std.testing.expectEqual(PixelPosition{ .x = 10, .y = 20 }, sourceRectOrigin(.hardware, width, height, 10, 20, 240, 360));
 }
 
@@ -60,9 +51,9 @@ test "active pixel target controls direct atlas placement" {
     const previous_target = pixelTarget();
     defer setPixelTarget(previous_target);
 
-    try std.testing.expectEqual(PixelTarget.software, previous_target);
-    setPixelTarget(.hardware);
-    try std.testing.expectEqual(PixelTarget.hardware, pixelTarget());
+    try std.testing.expectEqual(PixelTarget.hardware, previous_target);
+    setPixelTarget(.foreground);
+    try std.testing.expectEqual(PixelTarget.foreground, pixelTarget());
 }
 
 test "text preserves glyph coverage on a transparent foreground" {
@@ -154,21 +145,6 @@ test "Iosevka uses equal advances for narrow and wide letters" {
     try std.testing.expectApproxEqAbs(subject.measureText(selected, "iii"), subject.measureText(selected, "WWW"), 0.01);
 }
 
-const PanelOrientation = subject.TestAccess.device.PanelOrientation;
-
-test "source positions follow panel order for every orientation" {
-    inline for ([_]PanelOrientation{ .rotated_180, .upright }) |panel| {
-        const rotated = panel == .rotated_180;
-        const software = subject.sourcePixelPositionFor(panel, .software, 752, 560, 17, 23);
-        try std.testing.expectEqual(if (rotated) PixelPosition{ .x = 734, .y = 536 } else PixelPosition{ .x = 17, .y = 23 }, software);
-        try std.testing.expectEqual(PixelPosition{ .x = 17, .y = 23 }, subject.sourcePixelPositionFor(panel, .hardware, 752, 560, 17, 23));
-        try std.testing.expectEqual(PixelPosition{ .x = 17, .y = 23 }, subject.sourcePixelPositionFor(panel, .foreground, 752, 560, 17, 23));
-        const origin = subject.sourceRectOriginFor(panel, .software, 752, 560, 10, 20, 240, 360);
-        try std.testing.expectEqual(if (rotated) PixelPosition{ .x = 502, .y = 180 } else PixelPosition{ .x = 10, .y = 20 }, origin);
-        try std.testing.expectEqual(PixelPosition{ .x = 10, .y = 20 }, subject.sourceRectOriginFor(panel, .hardware, 752, 560, 10, 20, 240, 360));
-    }
-}
-
 const TextBounds = struct { min_x: usize, max_x: usize };
 
 fn drawnBounds(pixels: []const u32, width: usize) ?TextBounds {
@@ -184,48 +160,20 @@ fn drawnBounds(pixels: []const u32, width: usize) ?TextBounds {
     return bounds;
 }
 
-test "text lands on the panel side that matches each orientation" {
+test "text lands upright on the left of the logical surface" {
     const previous_target = pixelTarget();
     defer setPixelTarget(previous_target);
-    inline for ([_]PanelOrientation{ .rotated_180, .upright }) |panel| {
-        const rotated = panel == .rotated_180;
-        var pixels = [_]u32{0} ** (96 * 48);
-        setPixelTarget(.software);
-        subject.TestAccess.drawTextRouted(panel, getAtlas(.bold, 32), &pixels, 96, "Ti", 4, 32, 0xffffffff, null, null, null, null, 255);
-        const bounds = drawnBounds(&pixels, 96).?;
-        if (rotated) try std.testing.expect(bounds.min_x >= 48) else try std.testing.expect(bounds.max_x < 48);
-
-        var hardware = [_]u32{0} ** (96 * 48);
-        setPixelTarget(.hardware);
-        subject.TestAccess.drawTextRouted(panel, getAtlas(.bold, 32), &hardware, 96, "Ti", 4, 32, 0xffffffff, null, null, null, null, 255);
-        try std.testing.expect(drawnBounds(&hardware, 96).?.max_x < 48);
-    }
+    var pixels = [_]u32{0} ** (96 * 48);
+    setPixelTarget(.hardware);
+    subject.TestAccess.drawTextRouted(getAtlas(.bold, 32), &pixels, 96, "Ti", 4, 32, 0xffffffff, null, null, null, null, 255);
+    try std.testing.expect(drawnBounds(&pixels, 96).?.max_x < 48);
 }
 
-test "clipped text keeps its logical bounds in every orientation" {
+test "clipped text keeps its logical bounds" {
     const previous_target = pixelTarget();
     defer setPixelTarget(previous_target);
-    setPixelTarget(.software);
-    inline for ([_]PanelOrientation{ .rotated_180, .upright }) |panel| {
-        var pixels = [_]u32{0} ** (96 * 48);
-        subject.TestAccess.drawTextRouted(panel, getAtlas(.bold, 32), &pixels, 96, "Title", 4, 32, 0xffffffff, 0, 20, 0, 48, 255);
-        const bounds = drawnBounds(&pixels, 96).?;
-        if (panel == .rotated_180) try std.testing.expect(bounds.min_x >= 76) else try std.testing.expect(bounds.max_x < 20);
-    }
-}
-
-test "panel transform maps drawing coordinates only for a reversed panel" {
-    const z2d = subject.TestAccess.z2d;
-    var surface = try z2d.Surface.init(.image_surface_argb, std.testing.allocator, 16, 8);
-    defer surface.deinit(std.testing.allocator);
-    inline for ([_]PanelOrientation{ .rotated_180, .upright }) |panel| {
-        var ctx = z2d.Context.init(std.testing.io, std.testing.allocator, &surface);
-        defer ctx.deinit();
-        subject.applyPanelTransformFor(panel, &ctx, 16, 8);
-        var x: f64 = 3;
-        var y: f64 = 2;
-        ctx.getTransformation().userToDevice(&x, &y);
-        try std.testing.expectApproxEqAbs(if (panel == .rotated_180) 13.0 else 3.0, x, 1e-9);
-        try std.testing.expectApproxEqAbs(if (panel == .rotated_180) 6.0 else 2.0, y, 1e-9);
-    }
+    setPixelTarget(.hardware);
+    var pixels = [_]u32{0} ** (96 * 48);
+    subject.TestAccess.drawTextRouted(getAtlas(.bold, 32), &pixels, 96, "Title", 4, 32, 0xffffffff, 0, 20, 0, 48, 255);
+    try std.testing.expect(drawnBounds(&pixels, 96).?.max_x < 20);
 }

@@ -40,7 +40,9 @@ pub fn copyMappedPageToTightBuffer(framebuffer: *const video_state.FramebufferSt
     const mapped = framebuffer.mmap_ptr orelse return false;
     if (destination.len < buf_size or page >= framebuffer.active_pages or page >= NUM_PAGES) return false;
 
-    const row_bytes = std.math.mul(usize, @as(usize, device.config.screen_width), device.config.bytes_per_pixel) catch return false;
+    // Panel geometry: a quarter-turned page holds `screen_height`-pixel rows.
+    const physical = device.panel_order.physicalSize(device.config.panel_orientation, device.config.screen_width, device.config.screen_height);
+    const row_bytes = std.math.mul(usize, @as(usize, physical.w), device.config.bytes_per_pixel) catch return false;
     const line_length = @as(usize, framebuffer.fb_line_length);
     const page_stride = framebuffer.mmap_page_stride;
     if (framebuffer.mmap_size == 0 or line_length < row_bytes or page_stride < row_bytes or line_length % 4 != 0) return false;
@@ -48,7 +50,7 @@ pub fn copyMappedPageToTightBuffer(framebuffer: *const video_state.FramebufferSt
     const page_offset = std.math.mul(usize, @as(usize, page), page_stride) catch return false;
     const page_end = std.math.add(usize, page_offset, page_stride) catch return false;
     if (page_end > framebuffer.mmap_size) return false;
-    const used = std.math.add(usize, (device.config.screen_height - 1) * line_length, row_bytes) catch return false;
+    const used = std.math.add(usize, (@as(usize, physical.h) - 1) * line_length, row_bytes) catch return false;
     if (used > page_stride) return false;
 
     const source_bytes: []align(4) const u8 = @alignCast(mapped[page_offset..][0..used]);

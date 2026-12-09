@@ -304,29 +304,6 @@ test "Save States menu renders over a solid theme background" {
     try std.testing.expect(menu.entries[0] == .restore);
 }
 
-test "Save States text keeps software orientation after launcher hardware rendering" {
-    var menu = try testMenu();
-    defer menu.deinit(std.testing.allocator);
-    menu.transition = .none;
-
-    const theme = Menu.Theme{ .background = 0xff102030, .foreground = 0xffffffff, .accent = 0xff00ff00 };
-    const pixel_count = @as(usize, device.config.screen_width) * device.config.screen_height;
-    const expected = try std.testing.allocator.alloc(u32, pixel_count);
-    defer std.testing.allocator.free(expected);
-    const actual = try std.testing.allocator.alloc(u32, pixel_count);
-    defer std.testing.allocator.free(actual);
-
-    const previous_target = atlas.pixelTarget();
-    defer atlas.setPixelTarget(previous_target);
-    atlas.setPixelTarget(.software);
-    menu.renderWithLayout(std.testing.allocator, expected, @intCast(menu.transition_started_ns), theme, .nintendo);
-    atlas.setPixelTarget(.hardware);
-    menu.renderWithLayout(std.testing.allocator, actual, @intCast(menu.transition_started_ns), theme, .nintendo);
-
-    try std.testing.expectEqualSlices(u32, expected, actual);
-    try std.testing.expectEqual(atlas.PixelTarget.hardware, atlas.pixelTarget());
-}
-
 test "Save States rendering changes with selected UI scale" {
     var menu = try testMenu();
     defer menu.deinit(std.testing.allocator);
@@ -513,16 +490,8 @@ test "Save States Off snaps selection and completes close without delay" {
     try std.testing.expect(!menu.transitionComplete(1_000));
 }
 
-test "physicalIndexFor maps logical pixels per orientation" {
-    inline for ([_]device.PanelOrientation{ .upright, .rotated_180 }) |orientation| {
-        const mapped = subject.TestAccess.physicalIndexFor(orientation, 10, 6, 2, 1);
-        const expected: usize = switch (orientation) {
-            .rotated_180 => 4 * 10 + 7,
-            .upright => 1 * 10 + 2,
-            .rotated_90, .rotated_270 => unreachable,
-        };
-        try std.testing.expectEqual(expected, mapped);
-    }
+test "Save States canvas indexes upright logical pixels" {
+    try std.testing.expectEqual(@as(usize, 1 * 10 + 2), physicalIndex(10, 6, 2, 1));
 }
 
 fn menuWithEntries(entries: []Entry, pending_index: ?usize) !Menu {
@@ -676,14 +645,14 @@ test "Save States dots follow the entry slide" {
     try std.testing.expect(found);
 }
 
-fn referenceBlitScaled(comptime orientation: device.PanelOrientation, destination: []u32, width: u32, height: u32, source: []const u32, source_width: u32, source_height: u32, x: i32, y: i32, draw_width: u32, draw_height: u32) void {
+fn referenceBlitScaled(destination: []u32, width: u32, height: u32, source: []const u32, source_width: u32, source_height: u32, x: i32, y: i32, draw_width: u32, draw_height: u32) void {
     var dy: i64 = @max(0, y);
     while (dy < @min(@as(i64, height), @as(i64, y) + draw_height)) : (dy += 1) {
         const sy: u32 = @intCast(@min(@as(u64, source_height - 1), @as(u64, @intCast(dy - y)) * source_height / draw_height));
         var dx: i64 = @max(0, x);
         while (dx < @min(@as(i64, width), @as(i64, x) + draw_width)) : (dx += 1) {
             const sx: u32 = @intCast(@min(@as(u64, source_width - 1), @as(u64, @intCast(dx - x)) * source_width / draw_width));
-            destination[subject.TestAccess.physicalIndexFor(orientation, width, height, @intCast(dx), @intCast(dy))] = source[@as(usize, sy) * source_width + sx];
+            destination[physicalIndex(width, height, @intCast(dx), @intCast(dy))] = source[@as(usize, sy) * source_width + sx];
         }
     }
 }
@@ -702,13 +671,11 @@ test "Save States scaled blit matches the per-pixel reference" {
         .{ 0, 0, 96, 64 }, // full screen upscale
         .{ 3, 2, 17, 9 }, // shrink below source size
     };
-    inline for (.{ device.PanelOrientation.upright, device.PanelOrientation.rotated_180 }) |orientation| {
-        for (rects) |r| {
-            var expected = [_]u32{0} ** (width * height);
-            var actual = [_]u32{0} ** (width * height);
-            referenceBlitScaled(orientation, &expected, width, height, &source, source_width, source_height, r[0], r[1], @intCast(r[2]), @intCast(r[3]));
-            subject.TestAccess.blitScaledFor(orientation, &actual, width, height, &source, source_width, source_height, r[0], r[1], @intCast(r[2]), @intCast(r[3]));
-            try std.testing.expectEqualSlices(u32, &expected, &actual);
-        }
+    for (rects) |r| {
+        var expected = [_]u32{0} ** (width * height);
+        var actual = [_]u32{0} ** (width * height);
+        referenceBlitScaled(&expected, width, height, &source, source_width, source_height, r[0], r[1], @intCast(r[2]), @intCast(r[3]));
+        subject.TestAccess.blitScaled(&actual, width, height, &source, source_width, source_height, r[0], r[1], @intCast(r[2]), @intCast(r[3]));
+        try std.testing.expectEqualSlices(u32, &expected, &actual);
     }
 }
