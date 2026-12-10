@@ -132,6 +132,13 @@ const FakeFb = struct {
         return .{ .context = self, .getVarFn = getVar, .panFn = pan, .mapped = self.mapped, .line_length = H * 4 };
     }
 
+    /// Returns the pixel at physical (px, py) of the shown page; rows are H pixels wide.
+    fn physicalAt(self: *const FakeFb, px: u32, py: u32) u32 {
+        const page: usize = if (self.info.yoffset == self.info.yres) 1 else 0;
+        const words = std.mem.bytesAsSlice(u32, self.mapped[page * fb_size ..][0..fb_size]);
+        return @as([]align(1) const u32, words)[@as(usize, py) * H + px];
+    }
+
     /// Returns the physical pixel the panel shows for logical (x, y).
     fn shownAt(self: *const FakeFb, x: u32, y: u32) u32 {
         const page: usize = if (self.info.yoffset == self.info.yres) 1 else 0;
@@ -178,4 +185,8 @@ test "wake animation presents through display" {
     for ([_][2]u32{ .{ 0, 0 }, .{ FakeFb.W - 1, 0 }, .{ 0, FakeFb.H - 1 }, .{ 17, 23 } }) |at| {
         try std.testing.expectEqual(src[@as(usize, at[1]) * FakeFb.W + at[0]], fake.shownAt(at[0], at[1]));
     }
+    // Fixed physical pixels, independent of panel_order: a clockwise quarter turn puts
+    // logical (0, 0) at physical column H-1 of row 0, and logical (0, H-1) at physical (0, 0).
+    try std.testing.expectEqual(src[0], fake.physicalAt(FakeFb.H - 1, 0));
+    try std.testing.expectEqual(src[(FakeFb.H - 1) * FakeFb.W], fake.physicalAt(0, 0));
 }

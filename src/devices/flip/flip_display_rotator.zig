@@ -29,7 +29,8 @@ pub const FlipRotator = struct {
     screen: Screen,
     fb_padd: ?u64 = null,
     /// Reports that the fb base was read, successfully or not, so a failure is not retried per frame.
-    fb_probed: bool = false,
+    /// Stored with release after `fb_padd` is written, so an acquire load publishes it.
+    fb_probed: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
     /// Set after a submitted blit could not be waited on; later frames go to the CPU.
     disabled: bool = false,
     regions: [max_regions]?Region = @splat(null),

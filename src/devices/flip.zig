@@ -287,9 +287,10 @@ pub var display_rotator: flip_display_rotator.FlipRotator = .{ .screen = .{
 
 /// Returns the MI GFX `rotate_180` rotator, reading the fb's physical base on first use.
 pub fn displayRotator() ?display.Rotator {
-    if (!display_rotator.fb_probed) {
-        display_rotator.fb_probed = true;
+    // A racing second probe reads the same base, so duplicate work is harmless.
+    if (!display_rotator.fb_probed.load(.acquire)) {
         display_rotator.fb_padd = fbPhysicalBase();
+        display_rotator.fb_probed.store(true, .release);
     }
     return display_rotator.rotator();
 }

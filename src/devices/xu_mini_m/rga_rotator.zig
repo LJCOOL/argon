@@ -2,7 +2,7 @@
 //! (`/dev/rga`, vendor 4.4 driver, legacy `struct rga_req` on RGA_BLIT_SYNC).
 //! Source and destination are user virtual addresses with the RGA MMU on both channels; the
 //! driver walks the page tables of the fb mmap. Request values copy the device-verified spike
-//! (tools/xu/rga_spike.zig, variant b-heap-to-fb0-virt: 1.08 ms, pixel-exact against the CPU path).
+//! (on-device spike, heap source to fb0 virtual address: 1.08 ms, pixel-exact against the CPU path).
 //! Any failure returns false so the display falls back to its CPU copy; it is logged once.
 
 const std = @import("std");

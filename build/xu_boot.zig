@@ -42,22 +42,5 @@ pub fn register(b: *std.Build) *std.Build.Step.Compile {
     kit.addCopyFileToSource(b.path("bootstrap/xu/Install Argon.sh"), "dist/xu/ports/Install Argon.sh");
     b.step("xu-kit", "Write the XU Mini M device test kit to dist/xu").dependOn(&kit.step);
 
-    // Throwaway RGA spike, copied to the card by hand (boot/xu/rga-spike); never packaged.
-    const spike = b.addExecutable(.{
-        .name = "rga-spike",
-        .root_module = b.createModule(.{
-            .root_source_file = b.path("tools/xu/rga_spike.zig"),
-            .target = b.resolveTargetQuery(.{
-                .cpu_arch = .aarch64,
-                .os_tag = .linux,
-                .abi = .gnu,
-                .glibc_version = .{ .major = 2, .minor = 17, .patch = 0 },
-                .cpu_model = .{ .explicit = &std.Target.aarch64.cpu.cortex_a35 },
-            }),
-            .optimize = .ReleaseFast,
-            .strip = true,
-        }),
-    });
-    b.step("xu-rga-spike", "Build the throwaway XU RGA rotate spike").dependOn(&b.addInstallArtifact(spike, .{}).step);
     return exe;
 }
