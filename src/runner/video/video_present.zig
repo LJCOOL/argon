@@ -11,6 +11,7 @@ const requests = @import("video_requests.zig");
 const screenshot = @import("video_screenshot.zig");
 const video_ds = @import("video_ds.zig");
 const video_state = @import("video_state.zig");
+const video_display = @import("video_display.zig");
 
 const presenter = device.FramePresenter;
 const NUM_PAGES = video_state.NUM_PAGES;
@@ -154,7 +155,7 @@ pub fn tryPresentTransitionFrame() bool {
 
     // A presenter that shows frames itself has no page zero to pan to.
     // display-owner-exception: debt: runner pans page 0 for a page-composing presenter on the shared fd
-    if (presenter.composes_pages and !fb_mod.panToPageChecked(framebuffer.fb_fd, &framebuffer.db_var_info, 0)) {
+    if (presenter.composes_pages and !video_display.panToPageZero()) {
         disablePresenter();
         return false;
     }
@@ -246,7 +247,7 @@ pub fn presentSoftwareBuffer(back: u32) void {
     }
     if (framebuffer.db_var_info.yres_virtual > framebuffer.db_var_info.yres) {
         // display-owner-exception: debt: runner pan back to page 0 on the shared fd
-        _ = fb_mod.panToPageChecked(framebuffer.fb_fd, &framebuffer.db_var_info, 0);
+        _ = video_display.panToPageZero();
     }
     framebuffer.db_page = 0;
 }

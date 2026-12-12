@@ -27,13 +27,36 @@ pub const device_display = display.Display(config.panel_orientation);
 pub const displayRotator = _hw.displayRotator;
 /// Opens the configured framebuffer as this device's display.
 pub fn openDisplay() display.Error!device_display {
+    if (sharedScreen()) |screen| return device_display.openFb(screen, displayRotator());
     // display-owner-exception: the device module is the display factory
     return device_display.open(config.fb_device, displayRotator());
 }
 /// Opens the configured framebuffer after asking the driver for `page_count` pages.
 pub fn openDisplayPaged(page_count: u32) display.Error!device_display {
+    if (sharedScreen()) |screen| return device_display.openFb(screen, displayRotator());
     // display-owner-exception: the device module is the display factory
     return device_display.openPaged(config.fb_device, displayRotator(), page_count);
+}
+/// Returns the device's process-wide screen when it has one (the XU's DRM pages), else null.
+pub fn sharedScreen() ?display.Fb {
+    if (comptime @hasDecl(_hw, "displayScreen")) return _hw.displayScreen();
+    return null;
+}
+/// Lets this process (the launcher) use the device's shared screen; other processes stay on fbdev.
+pub fn useSharedScreen() void {
+    if (comptime @hasDecl(_hw, "useDisplayScreen")) _hw.useDisplayScreen();
+}
+/// Hands the panel back from the device's shared screen at process exit; no-op without one.
+pub fn closeDisplayScreen() void {
+    if (comptime @hasDecl(_hw, "closeDisplayScreen")) _hw.closeDisplayScreen();
+}
+
+/// Runs in the power daemon: when `owner` holds the panel through a shared screen, waits for it to
+/// play the power-off animation there and release the panel. Null on devices without a shared screen.
+pub fn awaitOwnerAnimation(owner: @import("std").os.linux.pid_t) ?struct { name: []const u8, played: bool } {
+    if (comptime !@hasDecl(_hw, "requestScreenHandBack")) return null;
+    const outcome = _hw.requestScreenHandBack(owner);
+    return .{ .name = @tagName(outcome), .played = outcome == .handed_back };
 }
 comptime {
     // Compile the display's device path on every target before its callers migrate to it.

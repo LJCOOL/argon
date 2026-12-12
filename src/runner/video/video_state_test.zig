@@ -197,3 +197,78 @@ test "integer crops a frame wider than the screen at 1x" {
     try std.testing.expectEqual(@as(u32, 136), state.scale.col_lut[0]);
     try std.testing.expectEqual(@as(u32, 887), state.scale.col_lut[751]);
 }
+
+const SharedScreenFake = struct {
+    info: @import("fb").FbVarScreenInfo,
+    pans: u32 = 0,
+    last_yoffset: u32 = 0,
+    fn getVar(context: *anyopaque, out: *@import("fb").FbVarScreenInfo) bool {
+        const self: *SharedScreenFake = @ptrCast(@alignCast(context));
+        out.* = self.info;
+        return true;
+    }
+    fn pan(context: *anyopaque, info: *const @import("fb").FbVarScreenInfo) bool {
+        const self: *SharedScreenFake = @ptrCast(@alignCast(context));
+        self.pans += 1;
+        self.last_yoffset = info.yoffset;
+        return true;
+    }
+};
+
+test "runner adopts a three-page shared screen and close leaves it mapped" {
+    const video_display = @import("video_display.zig");
+    const video = @import("video.zig");
+    var state: subject.State = .{};
+    subject.bind(&state);
+    defer subject.bind(&subject.test_state);
+    const fb = &state.framebuffer;
+    fb.active_pages = 3;
+
+    var info = std.mem.zeroes(@import("fb").FbVarScreenInfo);
+    info.xres = 4;
+    info.yres = 2;
+    info.xres_virtual = 4;
+    info.yres_virtual = 6;
+    info.bits_per_pixel = 32;
+    var memory = [_]u8{0x5a} ** (16 * 6);
+    var fake = SharedScreenFake{ .info = info };
+    const seam: device.display.Fb = .{ .context = &fake, .getVarFn = SharedScreenFake.getVar, .panFn = SharedScreenFake.pan, .mapped = &memory, .line_length = 16 };
+
+    try std.testing.expect(video_display.adoptSharedScreen(seam));
+    try std.testing.expectEqual(@as(u32, 3), fb.active_pages);
+    try std.testing.expectEqual(@as(usize, memory.len), fb.mmap_size);
+    try std.testing.expectEqual(@intFromPtr(&memory), @intFromPtr(fb.mmap_ptr.?));
+    try std.testing.expectEqual(@as(usize, 32), fb.mmap_page_stride);
+    try std.testing.expectEqual(@as(u32, 16), fb.fb_line_length);
+    try std.testing.expectEqual(@as(u32, 6), fb.db_var_info.yres_virtual);
+    try std.testing.expect(!fb.mmap_owned);
+    const hook = fb.blit_thread.pan_hook.?;
+    var request = info;
+    request.yoffset = 4;
+    try std.testing.expect(hook.panFn(hook.context, &request));
+    try std.testing.expectEqual(@as(u32, 4), fake.last_yoffset);
+
+    video.releaseMmaBuffers();
+    try std.testing.expect(fb.mmap_ptr == null);
+    memory[memory.len - 1] = 0x11;
+    try std.testing.expectEqual(@as(u8, 0x5a), memory[0]);
+}
+
+test "runner caps pages at what the shared screen holds" {
+    const video_display = @import("video_display.zig");
+    var state: subject.State = .{};
+    subject.bind(&state);
+    defer subject.bind(&subject.test_state);
+    state.framebuffer.active_pages = 3;
+    var info = std.mem.zeroes(@import("fb").FbVarScreenInfo);
+    info.xres = 4;
+    info.yres = 2;
+    info.xres_virtual = 4;
+    info.yres_virtual = 4;
+    info.bits_per_pixel = 32;
+    var memory = [_]u8{0} ** (16 * 4);
+    var fake = SharedScreenFake{ .info = info };
+    const seam: device.display.Fb = .{ .context = &fake, .getVarFn = SharedScreenFake.getVar, .panFn = SharedScreenFake.pan, .mapped = &memory, .line_length = 16 };
+    try std.testing.expect(video_display.adoptSharedScreen(seam));
+    try std.testing.expectEqual(@as(u32, 2), state.framebuffer.active_pages);
+}

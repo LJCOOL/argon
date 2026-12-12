@@ -661,3 +661,20 @@ test "frame presenter scales and blends onto a single-page framebuffer" {
     try std.testing.expectEqual(@as(u32, 0xff00ff00), fake.pixel(0, 300, 300));
     try std.testing.expectEqual(@as(u32, 0xffff00ff), fake.pixel(0, 600, 20));
 }
+
+test "shared screen stays off in processes that did not ask for it" {
+    xu.screen_state = .untried;
+    xu.screen_wanted = false;
+    try std.testing.expect(xu.displayScreen() == null);
+    try std.testing.expectEqual(xu.ScreenState.untried, xu.screen_state);
+}
+
+test "shared screen without DRM stays on fbdev and is tried once" {
+    xu.screen_state = .untried;
+    xu.useDisplayScreen();
+    try std.testing.expect(xu.displayScreen() == null);
+    try std.testing.expectEqual(xu.ScreenState.unavailable, xu.screen_state);
+    try std.testing.expect(xu.displayScreen() == null);
+    xu.closeDisplayScreen();
+    try std.testing.expectEqual(xu.ScreenState.unavailable, xu.screen_state);
+}

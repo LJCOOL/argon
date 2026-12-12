@@ -25,6 +25,15 @@ pub fn openDisplayPaged(page_count: u32) display.Error!device_display {
     return device_display.openPaged(config.fb_device, displayRotator(), page_count);
 }
 
+/// Has no shared screen: host displays map the configured framebuffer.
+pub fn sharedScreen() ?display.Fb {
+    return null;
+}
+/// Has no shared screen to enable.
+pub fn useSharedScreen() void {}
+/// Has no shared screen to hand back.
+pub fn closeDisplayScreen() void {}
+
 /// Describes frames in device-neutral terms for the frame presenter.
 pub const frame_request = @import("frame_request.zig");
 

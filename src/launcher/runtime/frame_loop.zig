@@ -611,6 +611,7 @@ pub const FrameLoop = struct {
             },
             .power_off => {
                 try daemon.requestPowerOff();
+                finishScreen(true);
                 try waitForPoweroffWithError(self.deps.power_worker);
                 self.deps.poweroff_waited.* = true;
                 return true;
@@ -818,6 +819,37 @@ fn runSteadyStateControls(comptime Ops: type) void {
     Ops.checkBrightnessPersist();
 }
 
+/// Ends the launcher's use of a screen only it can draw to (the XU's DRM pages) before a power-off:
+/// plays the animation there when `animate`, then releases the panel, which the daemon waits for.
+/// Nothing may be presented afterwards. No-op on devices where the daemon animates.
+pub fn finishScreen(animate: bool) void {
+    var screen = PowerOffScreen{};
+    finishScreenWith(&screen, animate);
+}
+
+const PowerOffScreen = struct {
+    fn holdsScreen(_: *PowerOffScreen) bool {
+        return device.sharedScreen() != null;
+    }
+
+    fn animate(_: *PowerOffScreen) void {
+        // A fresh display reads which page is shown; the launcher's others may be a frame behind.
+        var display = device.openDisplay() catch return;
+        defer display.close();
+        daemon.playOwnerShutdown(&display);
+    }
+
+    fn release(_: *PowerOffScreen) void {
+        device.closeDisplayScreen();
+    }
+};
+
+fn finishScreenWith(screen: anytype, animate: bool) void {
+    if (!screen.holdsScreen()) return;
+    if (animate) screen.animate();
+    screen.release();
+}
+
 fn waitForPoweroffWithError(worker: *daemon.PowerWorker) !void {
     const return_type = @typeInfo(@TypeOf(daemon.PowerWorker.waitForPoweroff)).@"fn".return_type.?;
     if (comptime return_type == void) {
@@ -831,6 +863,7 @@ fn pollPoweroffWithError(worker: *daemon.PowerWorker) !bool {
     return switch (try worker.pollPoweroff()) {
         .running => false,
         .poweroff_started => {
+            finishScreen(true);
             try waitForPoweroffWithError(worker);
             return true;
         },
@@ -845,6 +878,8 @@ fn ensureRunnerPoweroff(worker: *daemon.PowerWorker) !void {
     if (shouldRequestRunnerPoweroff(try worker.pollPoweroff())) {
         try daemon.requestPowerOff();
     }
+    // The runner already played the animation.
+    finishScreen(false);
     try waitForPoweroffWithError(worker);
 }
 
@@ -927,6 +962,8 @@ const ModuleTestOwner = @This();
 pub const TestAccess = if (@import("builtin").is_test) struct {
     /// Provides the original declaration for regression tests.
     pub const animStep = ModuleTestOwner.animStep;
+    /// Provides the original declaration for regression tests.
+    pub const finishScreenWith = ModuleTestOwner.finishScreenWith;
     /// Provides the original declaration for regression tests.
     pub const ControlIteration = ModuleTestOwner.ControlIteration;
     /// Provides the original declaration for regression tests.

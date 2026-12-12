@@ -1429,6 +1429,9 @@ fn initBattery() void {
 /// Re-exports the platform power-off operation.
 pub const powerOff = power.powerOff;
 
+/// Re-exports the launcher's own power-off animation.
+pub const playOwnerShutdown = power.playOwnerShutdown;
+
 const ModuleTestOwner = @This();
 
 /// Exposes required internals only to regression test builds.

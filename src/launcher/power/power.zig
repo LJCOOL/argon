@@ -397,16 +397,30 @@ fn handBackDisplay(owner_pid: linux.pid_t) void {
 /// Animates shutdown for owner and returns resume ownership to the caller.
 pub fn renderCrtShutdown(owner_pid: linux.pid_t) OwnerHold {
     anim_src_valid = false;
+    var owner_played = false;
+    if (@hasDecl(device, "awaitOwnerAnimation")) {
+        if (device.awaitOwnerAnimation(owner_pid)) |outcome| {
+            daemonLogFmt("shutdown: launcher screen {s}", .{outcome.name});
+            owner_played = outcome.played;
+        }
+    }
     handBackDisplay(owner_pid);
     const stop_ret = linux.kill(owner_pid, linux.SIG.STOP);
     const stop_ret_i: isize = @bitCast(stop_ret);
     if (stop_ret_i < 0) return .{ .pid = owner_pid, .active = false };
     const hold = OwnerHold{ .pid = owner_pid, .active = true };
+    if (owner_played) return hold;
 
     var display = device.openDisplay() catch return hold;
     defer display.close();
     _ = playShutdown(&display, shutdownAnimationsEnabled());
     return hold;
+}
+
+/// Plays the power-off animation in the launcher itself, on a screen only it can draw to.
+pub fn playOwnerShutdown(display: anytype) void {
+    const played = playShutdown(display, shutdownAnimationsEnabled());
+    daemonLog(if (played) "shutdown: launcher played the animation" else "shutdown: launcher could not read its frame");
 }
 
 /// Reports whether `fb_anim_src` holds a captured frame; for tests.

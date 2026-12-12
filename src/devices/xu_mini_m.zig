@@ -136,3 +136,77 @@ pub var display_rotator: rga_rotator.RgaRotator = .{};
 pub fn displayRotator() ?@import("display/display.zig").Rotator {
     return display_rotator.rotator();
 }
+
+const drm_screen = @import("xu_mini_m/drm_screen.zig");
+const fb_mod = @import("fb");
+
+/// Tracks the process-wide DRM screen: opened on first use, never retried after a failure.
+pub const ScreenState = enum { untried, active, unavailable };
+pub var screen_state: ScreenState = .untried;
+var screen: drm_screen.DrmScreen = undefined;
+/// Set by the launcher only; the power daemon and updater processes keep drawing to fbdev.
+pub var screen_wanted = false;
+
+/// Lets this process take the panel over with the DRM screen on its next display open.
+pub fn useDisplayScreen() void {
+    screen_wanted = true;
+}
+
+/// Returns the three-page DRM screen every display in this process shares, opening it on the first
+/// call; null when DRM is unavailable, in which case displays use fbdev as before.
+pub fn displayScreen() ?@import("display/display.zig").Fb {
+    switch (screen_state) {
+        .active => return screen.fb(),
+        .unavailable => return null,
+        .untried => if (!screen_wanted) return null,
+    }
+    screen_state = .unavailable;
+    if (comptime @import("builtin").os.tag != .linux) return null;
+    screen = drm_screen.DrmScreen.open(drm_screen.DrmScreen.systemOps()) catch return null;
+    screen_state = .active;
+    return screen.fb();
+}
+
+/// Runs in the power daemon: when `owner` holds the panel through DRM, waits for it to play the
+/// power-off animation and release the panel.
+pub fn requestScreenHandBack(owner: linux.pid_t) drm_screen.HandBack {
+    if (comptime @import("builtin").os.tag != .linux) return .not_held;
+    var target = owner;
+    return drm_screen.askHandBack(drm_screen.DrmScreen.systemOps(), .{ .context = &target, .signalFn = signalOwner, .sleepFn = sleepMs });
+}
+
+/// SIGUSR1 is the launcher's notification latch: it ends an idle input wait, so the frame loop polls
+/// the power worker and sees the power-off at once.
+fn signalOwner(context: *anyopaque) bool {
+    const owner: *const linux.pid_t = @ptrCast(@alignCast(context));
+    return @as(isize, @bitCast(linux.kill(owner.*, linux.SIG.USR1))) >= 0;
+}
+
+fn sleepMs(_: *anyopaque, ms: u32) void {
+    const req: linux.timespec = .{ .sec = 0, .nsec = @intCast(ms * 1_000_000) };
+    _ = linux.nanosleep(&req, null);
+}
+
+/// Blanks the fbdev page and hands scanout back to it, then frees the DRM screen; no-op when inactive.
+pub fn closeDisplayScreen() void {
+    if (screen_state != .active) return;
+    clearFbdev();
+    screen.close();
+    screen_state = .unavailable;
+}
+
+/// Clears fbdev's page to black so no stale frame shows when scanout returns to it.
+fn clearFbdev() void {
+    // display-owner-exception: the XU device module blanks fbdev before handing scanout back from DRM
+    const raw = linux.open(config.fb_device, .{ .ACCMODE = .RDWR, .CLOEXEC = true }, 0);
+    if (@as(isize, @bitCast(raw)) < 0) return;
+    const fd: i32 = @intCast(raw);
+    defer _ = linux.close(fd);
+    var fixed: fb_mod.FbFixScreenInfo = undefined;
+    if (@as(isize, @bitCast(linux.ioctl(fd, fb_mod.FBIOGET_FSCREENINFO, @intFromPtr(&fixed)))) < 0 or fixed.smem_len == 0) return;
+    const map = linux.mmap(null, fixed.smem_len, .{ .READ = true, .WRITE = true }, .{ .TYPE = .SHARED }, fd, 0);
+    if (map >= @import("std").math.maxInt(usize) - 4095) return;
+    const bytes: [*]u8 = @ptrFromInt(map);
+    @memset(bytes[0..fixed.smem_len], 0);
+    _ = linux.munmap(bytes, fixed.smem_len);
+}

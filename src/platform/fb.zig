@@ -374,7 +374,15 @@ pub const PanStats = struct {
     count: u32,
 };
 
+/// Shows a page some other way than an fbdev pan (the XU's DRM page flip); returns false on failure.
+pub const PanHook = struct {
+    context: *anyopaque,
+    panFn: *const fn (context: *anyopaque, info: *const FbVarScreenInfo) bool,
+};
+
 pub const BlitThread = struct {
+    /// Replaces the fbdev pan when set; survives stop and start.
+    pan_hook: ?PanHook = null,
     /// Stores the framebuffer file descriptor.
     fd: i32 = -1,
     /// Stores the active framebuffer configuration.
@@ -512,6 +520,10 @@ pub const BlitThread = struct {
     fn panToPageIndex(self: *BlitThread, page: u32) void {
         self.var_info.yoffset = page * self.var_info.yres;
         self.var_info.activate = FB_ACTIVATE_NOW;
+        if (self.pan_hook) |hook| {
+            _ = hook.panFn(hook.context, &self.var_info);
+            return;
+        }
         if (comptime builtin.os.tag != .linux) return;
         _ = linux.ioctl(self.fd, FBIOPAN_DISPLAY, @intFromPtr(&self.var_info));
     }

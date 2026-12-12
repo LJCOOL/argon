@@ -463,7 +463,9 @@ pub fn releaseMmaBuffers() void {
     ds.staged_preview.clear();
     presenter.deinit();
     if (framebuffer.mmap_ptr) |p| {
-        _ = linux.munmap(p, framebuffer.mmap_size);
+        if (framebuffer.mmap_owned) _ = linux.munmap(p, framebuffer.mmap_size);
+        framebuffer.mmap_owned = true;
+        framebuffer.blit_thread.pan_hook = null;
         framebuffer.mmap_ptr = null;
         framebuffer.mmap_size = 0;
         framebuffer.mmap_page_stride = 0;

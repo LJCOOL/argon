@@ -181,6 +181,10 @@ pub fn main(init: std.process.Init) !void {
     const db_enabled: bool = fb_mod.setupMultiBuffer(fd_int, &db_var_info, 3) or fb_mod.setupDoubleBuffer(fd_int, &db_var_info);
     var db_page: u1 = 0;
 
+    // Deferred before the display opens so it runs after display.close: hands the panel back to
+    // fbdev for the console, charging and updater screens.
+    defer device.closeDisplayScreen();
+    device.useSharedScreen();
     // Opened after the page setup so it sees the multi-page layout the presenter set up.
     var display = device.openDisplay() catch {
         log.err("display open failed");
@@ -288,6 +292,7 @@ pub fn main(init: std.process.Init) !void {
 
     const charging_result = try charging_screen.run(ctx.allocator, ctx.io, &sfc, fd_int, ctx.in_fd_int, db_enabled, &db_page, &display, ctx.theme.background, ctx.theme.foreground, ctx.theme.accent, &power_worker, launcher_layout);
     if (charging_result == .poweroff_requested) {
+        frame_loop.finishScreen(true);
         try power_worker.waitForPoweroff();
         poweroff_waited = true;
         return;

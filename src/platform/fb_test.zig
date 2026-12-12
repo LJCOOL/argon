@@ -1493,3 +1493,31 @@ test "submit page wait times out while every page is busy and returns once one f
     worker.flip_page.store(-1, .release);
     try std.testing.expect(worker.waitUntilSubmitPageAvailable(0));
 }
+
+const HookPans = struct {
+    count: u32 = 0,
+    last_yoffset: u32 = 0,
+    fn pan(context: *anyopaque, info: *const subject.FbVarScreenInfo) bool {
+        const self: *HookPans = @ptrCast(@alignCast(context));
+        self.count += 1;
+        self.last_yoffset = info.yoffset;
+        return true;
+    }
+};
+
+test "flip goes through the pan hook when one is set" {
+    const source = [_]u8{1};
+    var worker = flipTestWorker(flipTestInfo());
+    var hook: HookPans = .{};
+    worker.pan_hook = .{ .context = &hook, .panFn = HookPans.pan };
+    var state: TestCallbackState = .{};
+    executeJob(&worker, .{
+        .ptr = &source,
+        .len = source.len,
+        .hw_submit_plan = testPlanSubmit,
+        .hw_context = @ptrCast(&state),
+    }, 1);
+    try std.testing.expect(worker.flipOnce());
+    try std.testing.expectEqual(@as(u32, 1), hook.count);
+    try std.testing.expectEqual(@as(u32, 4), hook.last_yoffset);
+}

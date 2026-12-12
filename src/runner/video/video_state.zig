@@ -49,6 +49,8 @@ pub const FramebufferState = struct {
     mmap_size: usize = 0,
     /// Stores mapped page stride in bytes.
     mmap_page_stride: usize = 0,
+    /// Reports whether close unmaps `mmap_ptr`; false for a device's shared screen, which outlives the runner.
+    mmap_owned: bool = true,
     /// Owns decoded nontransparent overlay runs.
     overlay_spans: ?[]OverlaySpan = null,
     /// Owns decoded packed BGRA overlay pixels, ordered by span.

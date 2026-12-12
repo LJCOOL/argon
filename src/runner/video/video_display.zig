@@ -52,6 +52,17 @@ pub fn open() !void {
         }
     }
 
+    const shared_seam = device.sharedScreen();
+    if (shared_seam != null and adoptSharedScreen(shared_seam.?)) {
+        if (framebuffer.blit_thread.start(framebuffer.fb_fd, framebuffer.db_var_info, framebuffer.g_io)) {
+            framebuffer.db_enabled = true;
+        } else argonrun_log.info("video: blit worker failed to start");
+        // display-owner-exception: debt: runner pan fallback when the blit worker is off; move behind the display
+        if (!framebuffer.db_enabled) _ = panToPageZero();
+        framebuffer.db_page = 0;
+        return;
+    }
+
     // display-owner-exception: debt: runner page setup on the shared fd; move behind the display
     const fb_multi_ok = fb_mod.setupMultiBuffer(framebuffer.fb_fd, &framebuffer.db_var_info, framebuffer.active_pages);
 
@@ -80,7 +91,7 @@ pub fn open() !void {
     if (fb_multi_ok) {
         if (framebuffer.blit_thread.start(framebuffer.fb_fd, framebuffer.db_var_info, framebuffer.g_io)) {
             framebuffer.db_enabled = true;
-        }
+        } else argonrun_log.info("video: blit worker failed to start");
     }
 
     if (!framebuffer.db_enabled) {
@@ -95,6 +106,47 @@ pub fn open() !void {
         }
     }
     framebuffer.db_page = 0;
+}
+
+/// Uses a device's shared multi-page screen (the XU's DRM pages) instead of mapping the fbdev:
+/// takes its mapping and geometry, caps the page count at what it holds, and routes the blit
+/// worker's pans through it. Returns false, changing nothing, when it holds fewer than two pages.
+pub fn adoptSharedScreen(seam: device.display.Fb) bool {
+    const framebuffer = &video_state.current().framebuffer;
+    var info: fb_mod.FbVarScreenInfo = undefined;
+    if (!seam.getVar(&info) or info.yres == 0) return false;
+    const page_stride = @as(usize, info.yres) * seam.line_length;
+    const held: u32 = @intCast(@min(info.yres_virtual / info.yres, seam.mapped.len / page_stride, 3));
+    if (held < 2) return false;
+    framebuffer.active_pages = @max(2, @min(framebuffer.active_pages, held));
+    framebuffer.db_var_info = info;
+    framebuffer.fb_line_length = seam.line_length;
+    framebuffer.mmap_ptr = seam.mapped.ptr;
+    framebuffer.mmap_size = seam.mapped.len;
+    framebuffer.mmap_page_stride = page_stride;
+    framebuffer.mmap_owned = false;
+    framebuffer.blit_thread.mmap_ptr = framebuffer.mmap_ptr;
+    framebuffer.blit_thread.mmap_size = framebuffer.mmap_size;
+    framebuffer.blit_thread.mmap_page_stride = framebuffer.mmap_page_stride;
+    framebuffer.blit_thread.pan_hook = .{ .context = seam.context, .panFn = seam.panFn };
+    var buf: [48]u8 = undefined;
+    argonrun_log.info(std.fmt.bufPrint(&buf, "video: shared screen pages={d}", .{framebuffer.active_pages}) catch "video: shared screen");
+    return true;
+}
+
+/// Shows page zero: through the shared screen's pan when one is in use, else an fbdev pan.
+// display-owner-exception: debt: runner page-0 pan on the shared fd or the device screen; move behind the display
+pub fn panToPageZero() bool {
+    const framebuffer = &video_state.current().framebuffer;
+    if (framebuffer.blit_thread.pan_hook) |hook| {
+        var request = framebuffer.db_var_info;
+        request.yoffset = 0;
+        if (!hook.panFn(hook.context, &request)) return false;
+        framebuffer.db_var_info.yoffset = 0;
+        return true;
+    }
+    // display-owner-exception: debt: runner pan back to page 0 on the shared fd
+    return fb_mod.panToPageChecked(framebuffer.fb_fd, &framebuffer.db_var_info, 0);
 }
 
 /// Decodes the initial overlay, if any, into framebuffer state; failures leave it unset.

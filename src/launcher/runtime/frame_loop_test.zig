@@ -461,3 +461,45 @@ test "recording clock re-anchors to wall time after a game returns" {
     // Simulated UI time continues from where the take left the launcher.
     try std.testing.expectEqual(sim_before + f, clock.uiNowNs());
 }
+
+const FakePowerOffScreen = struct {
+    held: bool,
+    opens: bool = true,
+    steps: [4]u8 = undefined,
+    n: usize = 0,
+
+    fn step(self: *FakePowerOffScreen, c: u8) void {
+        self.steps[self.n] = c;
+        self.n += 1;
+    }
+
+    pub fn holdsScreen(self: *FakePowerOffScreen) bool {
+        return self.held;
+    }
+
+    pub fn animate(self: *FakePowerOffScreen) void {
+        if (self.opens) self.step('a');
+    }
+
+    pub fn release(self: *FakePowerOffScreen) void {
+        self.step('r');
+    }
+};
+
+test "power-off plays the animation on the held screen before releasing it" {
+    var screen = FakePowerOffScreen{ .held = true };
+    subject.TestAccess.finishScreenWith(&screen, true);
+    try std.testing.expectEqualStrings("ar", screen.steps[0..screen.n]);
+}
+
+test "power-off after a game releases the screen without a second animation" {
+    var screen = FakePowerOffScreen{ .held = true };
+    subject.TestAccess.finishScreenWith(&screen, false);
+    try std.testing.expectEqualStrings("r", screen.steps[0..screen.n]);
+}
+
+test "power-off leaves the animation to the daemon without a held screen" {
+    var screen = FakePowerOffScreen{ .held = false };
+    subject.TestAccess.finishScreenWith(&screen, true);
+    try std.testing.expectEqual(@as(usize, 0), screen.n);
+}
