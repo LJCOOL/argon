@@ -19,6 +19,14 @@ pub const tf2_dev = "/dev/mmcblk1p1";
 pub const log_path = "/mnt/SDCARD/" ++ log_rel;
 pub const log_rel = ".logs/argon-xu-init.log";
 
+/// Lines the console also shows: only failures, so a normal boot leaves the panel clean.
+pub fn consoleWorthy(line: []const u8) bool {
+    for ([_][]const u8{ "fail ", "poweroff", "panic" }) |prefix| {
+        if (std.mem.startsWith(u8, line, prefix)) return true;
+    }
+    return false;
+}
+
 pub const ms_rdonly: u32 = 1;
 pub const ms_remount: u32 = 32;
 
@@ -49,6 +57,8 @@ fn move(ops: anytype, step: []const u8, src: []const u8, dst: []const u8) error{
 }
 
 fn runSteps(ops: anytype) error{Step}!Outcome {
+    // Best effort: a console that stays noisy is not worth a failed boot.
+    ops.quietConsole();
     ops.log("argon-xu-init start");
     ops.mountFs(tf2_dev, tf2_dir, "vfat", ms_remount, null) catch |err|
         return fail(ops, "remount-tf2", err);

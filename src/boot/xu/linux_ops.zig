@@ -57,10 +57,22 @@ pub const LinuxOps = struct {
         }
     }
 
-    /// Writes to the console, and to the Argon card log once it is writable.
+    /// Keeps boot text off the panel: kernel console messages drop to alerts only, the
+    /// fbcon cursor stops blinking, and the visible console is cleared of stock boot text.
+    /// Each write is best effort; a missing file leaves that part as it was.
+    pub fn quietConsole(_: *LinuxOps) void {
+        writeFile("/proc/sys/kernel/printk", "1 4 1 7\n");
+        writeFile("/sys/class/graphics/fbcon/cursor_blink", "0\n");
+        writeFile("/dev/tty0", "\x1b[?25l\x1b[2J\x1b[H");
+    }
+
+    /// Writes to the Argon card log once it is writable; only failure lines also reach the
+    /// console, so a boot that powers off still says why on screen.
     pub fn log(self: *LinuxOps, line: []const u8) void {
-        writeAll(2, line);
-        writeAll(2, "\n");
+        if (init.consoleWorthy(line)) {
+            writeAll(2, line);
+            writeAll(2, "\n");
+        }
         if (self.log_file_len == 0) {
             const room = self.pending.len - self.pending_len;
             if (line.len + 1 > room) return; // drop rather than truncate a line
@@ -105,6 +117,14 @@ pub const LinuxOps = struct {
         _ = linux.close(fd);
     }
 };
+
+fn writeFile(path: [:0]const u8, bytes: []const u8) void {
+    const rc = linux.open(path, .{ .ACCMODE = .WRONLY, .NOCTTY = true, .CLOEXEC = true }, 0);
+    if (linux.errno(rc) != .SUCCESS) return;
+    const fd: linux.fd_t = @intCast(rc);
+    writeAll(fd, bytes);
+    _ = linux.close(fd);
+}
 
 fn writeAll(fd: linux.fd_t, bytes: []const u8) void {
     var rest = bytes;

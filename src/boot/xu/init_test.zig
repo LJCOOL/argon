@@ -39,6 +39,10 @@ const FakeOps = struct {
         self.record("mkdir {s}", .{path});
     }
 
+    pub fn quietConsole(self: *FakeOps) void {
+        self.record("quiet-console", .{});
+    }
+
     pub fn log(self: *FakeOps, line: []const u8) void {
         _ = self;
         _ = line;
@@ -76,6 +80,7 @@ test "hook boot reaches exec_start in order" {
     const out = init.run(&ops);
     try std.testing.expect(out == .exec_start);
     try ops.expectExact(&.{
+        "quiet-console",
         "mount vfat /dev/mmcblk1p1 /argon-tf2 remount -",
         "mkdir /argon-tf2/.logs",
         "logfile /argon-tf2/.logs/argon-xu-init.log",
@@ -109,8 +114,15 @@ test "hook boot logs to the argon card" {
     var ops: FakeOps = .{};
     defer ops.deinit();
     _ = init.run(&ops);
-    try std.testing.expectEqualStrings("mount vfat /dev/mmcblk1p1 /argon-tf2 remount -", ops.calls.items[0]);
-    try std.testing.expectEqualStrings("logfile /argon-tf2/.logs/argon-xu-init.log", ops.calls.items[2]);
+    try std.testing.expectEqualStrings("mount vfat /dev/mmcblk1p1 /argon-tf2 remount -", ops.calls.items[1]);
+    try std.testing.expectEqualStrings("logfile /argon-tf2/.logs/argon-xu-init.log", ops.calls.items[3]);
+}
+
+test "console is quieted before anything else" {
+    var ops: FakeOps = .{ .fail_remount = true };
+    defer ops.deinit();
+    _ = init.run(&ops);
+    try std.testing.expectEqualStrings("quiet-console", ops.calls.items[0]);
 }
 
 test "tf2 remount failure powers off" {
@@ -137,4 +149,12 @@ test "missing start script powers off before switch_root" {
     try std.testing.expectEqualStrings("missing-start", out.poweroff);
     try std.testing.expectEqual(@as(usize, 1), ops.count("exists /newroot/mnt/SDCARD/boot/argon-xu-start"));
     try std.testing.expectEqual(@as(usize, 0), ops.count("switch_root"));
+}
+
+test "only failure lines reach the console" {
+    try std.testing.expect(init.consoleWorthy("fail remount-tf2: ReadOnlyFs"));
+    try std.testing.expect(init.consoleWorthy("poweroff: exec-failed"));
+    try std.testing.expect(init.consoleWorthy("panic"));
+    try std.testing.expect(!init.consoleWorthy("argon-xu-init start"));
+    try std.testing.expect(!init.consoleWorthy("switched root"));
 }
