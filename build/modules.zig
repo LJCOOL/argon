@@ -397,6 +397,8 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
         device_mod.addImport("display_effect", display_effect_mod);
         device_mod.addImport("fb", fb_mod);
     }
+    // The XU frame presenter blends the LCD mask itself.
+    if (config.device == .xu_mini_m) device_mod.addImport("display_effect", display_effect_mod);
     exe.root_module.addImport("fb", fb_mod);
     // A device without its own outputs selects the inert host outputs, which draw through these.
     device_mod.addImport("fb", fb_mod);

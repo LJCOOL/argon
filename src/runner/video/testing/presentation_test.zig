@@ -2098,3 +2098,10 @@ test "recording writes a native DS frame even when it would be skipped" {
 
     try std.testing.expectEqual(@as(usize, 2), try f.frameCount());
 }
+
+test "fast-forward badge stays on a 640-wide screen and keeps its Flip and Brick place" {
+    const badgeX = subject.TestAccess.badgeX;
+    try std.testing.expect(badgeX(640) + osd.FF_BADGE_W <= 640);
+    try std.testing.expectEqual(@as(u32, 664), badgeX(752));
+    try std.testing.expectEqual(@as(u32, 664), badgeX(1024));
+}

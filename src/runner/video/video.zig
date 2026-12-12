@@ -267,6 +267,23 @@ fn captureSaveStateFrame(frame: SoftwareFrame) bool {
     return true;
 }
 
+/// Names why a core frame took the software path, for the one-line path log.
+const HardwarePath = enum { accepted, osd_unavailable, capture, crop, gate, dimensions, stride, effect, presenter, inactive, overlay_layer, osd_layer, badge_layer, stage };
+var last_hardware_path: ?HardwarePath = null;
+
+/// Logs the core-frame path when it changes, so a log shows which check sent frames to software.
+fn noteHardwarePath(path: HardwarePath) void {
+    if (last_hardware_path == path) return;
+    last_hardware_path = path;
+    var buf: [64]u8 = undefined;
+    argonrun_log.info(std.fmt.bufPrint(&buf, "video: hardware frame path={s}", .{@tagName(path)}) catch "video: hardware frame path changed");
+}
+
+fn rejectHardware(path: HardwarePath) ?*presenter.Frame {
+    noteHardwarePath(path);
+    return null;
+}
+
 fn tryBeginHardwareFrame(frame_input: requests.FrameInput) ?*presenter.Frame {
     const drawn_effect = video_state.drawnEffect(video_state.current());
     var input = frame_input;
@@ -280,25 +297,27 @@ fn tryBeginHardwareFrame(frame_input: requests.FrameInput) ?*presenter.Frame {
     const osd_plan_state = activeOsdState();
     const osd_tile = osd_plan.visibleOsdTile(osd_plan_state);
     const badge_active = ff.ff_active;
-    if (osd_plan_state == .unavailable) return null;
+    if (osd_plan_state == .unavailable) return rejectHardware(.osd_unavailable);
     // A screenshot or recording needs a logical source, which a composing presenter does not keep.
-    if (!screenshot.hardwareMayCapture() and (dev_screenshot.pending() or dev_recording.active())) return null;
-    if (!requests.hardwareHonorsCrop(scale_state.crop_x, scale_state.crop_y, input.filter, input.crt)) return null;
+    if (!screenshot.hardwareMayCapture() and (dev_screenshot.pending() or dev_recording.active())) return rejectHardware(.capture);
+    if (!requests.hardwareHonorsCrop(scale_state.crop_x, scale_state.crop_y, input.filter, input.crt)) return rejectHardware(.crop);
 
     if (!requests.frameGateOpen(.{
         .active = shared.presenter_active.load(.acquire),
-        .present_ready = presentReady(),
+        .present_ready = presentReady() or present.singlePageReady(),
         .scale_ready = scale_state.scale_ready,
         .draw_w = input.draw_w,
         .draw_h = input.draw_h,
         .safe_w = input.safe_w,
         .safe_h = input.safe_h,
-    })) return null;
+    })) {
+        return rejectHardware(.gate);
+    }
 
-    const dimensions = requests.coreDimensions(input) orelse return null;
-    const staging_stride_bytes = presenter.stagingStrideBytes(dimensions.width) orelse return null;
+    const dimensions = requests.coreDimensions(input) orelse return rejectHardware(.dimensions);
+    const staging_stride_bytes = presenter.stagingStrideBytes(dimensions.width) orelse return rejectHardware(.stride);
     const staged = request_types.StagedImage{ .width = dimensions.width, .height = dimensions.height, .stride_bytes = staging_stride_bytes };
-    const effect = effectRequest(drawn_effect, input) orelse return null;
+    const effect = effectRequest(drawn_effect, input) orelse return rejectHardware(.effect);
     const request = requests.coreFrameRequest(input, staged, effect, overlay_rects, osd_tile, badge_active);
 
     const lease_start_ns = clock.nowNs();
@@ -306,24 +325,25 @@ fn tryBeginHardwareFrame(frame_input: requests.FrameInput) ?*presenter.Frame {
     const perf = &video_state.current().perf;
     perf.lease_ns_total += clock.nowNs() -| lease_start_ns;
     perf.lease_frames += 1;
-    const frame = lease orelse return null;
+    const frame = lease orelse return rejectHardware(.presenter);
     var keep_frame = false;
     defer if (!keep_frame) presenter.cancelFrame(frame);
-    if (!presenterStillActive()) return null;
+    if (!presenterStillActive()) return rejectHardware(.inactive);
 
     ds.staged_preview.clear();
-    if (overlay_active and !layers.prepareOverlayLayer(&session.overlay_layer_ready)) return null;
-    if (osd_tile) |tile| if (!layers.prepareTileLayer(tile.pixels, tile.width, tile.height)) return null;
+    if (overlay_active and !layers.prepareOverlayLayer(&session.overlay_layer_ready)) return rejectHardware(.overlay_layer);
+    if (osd_tile) |tile| if (!layers.prepareTileLayer(tile.pixels, tile.width, tile.height)) return rejectHardware(.osd_layer);
     if (badge_active) {
         const glyph = ff.ffBadgeGlyph(ff.ff_mode);
         if (!osd.get().ff_badge_tile_ready or !std.mem.eql(u8, glyph, osd.get().ff_badge_last_glyph)) {
             osd.renderFfBadgeTile(framebuffer.g_io, framebuffer.g_allocator, glyph, framebuffer.g_osd_bg, framebuffer.g_osd_fg, framebuffer.g_osd_accent);
         }
-        if (!osd.get().ff_badge_tile_ready or !layers.prepareBadgeLayer()) return null;
+        if (!osd.get().ff_badge_tile_ready or !layers.prepareBadgeLayer()) return rejectHardware(.badge_layer);
     }
 
-    if (!requests.stageBegunCore(frame, input, staged, stageNeonCoreFrame)) return null;
+    if (!requests.stageBegunCore(frame, input, staged, stageNeonCoreFrame)) return rejectHardware(.stage);
     keep_frame = true;
+    noteHardwarePath(.accepted);
     return frame;
 }
 
@@ -350,6 +370,11 @@ fn tryBeginSettingsFrame(back: u32) ?*presenter.Frame {
 
 fn queueHardwareFrame(frame: *presenter.Frame, back: u32, screenshot_pending: bool) void {
     const framebuffer = &video_state.current().framebuffer;
+    if (!framebuffer.db_enabled) {
+        // No page flipping: draw onto the shown page now; a failure falls back to software from the next frame.
+        if (presenter.present(frame) != .presented) present.disablePresenter();
+        return;
+    }
     const capture_screenshot = screenshot_pending and screenshot.hardwareMayCapture() and screenshot.claimScreenshotAtFrameBoundary();
     var job = fb_mod.BlitJob{
         .ptr = &framebuffer.pixel_bufs[back],
@@ -935,6 +960,7 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
     pub const video_clock = clock;
     /// Provides the original declaration for regression tests.
     pub const FF_BADGE_X = osd_plan.FF_BADGE_X;
+    pub const badgeX = osd_plan.badgeX;
     /// Provides the original declaration for regression tests.
     pub const FF_BADGE_Y = osd_plan.FF_BADGE_Y;
     /// Provides the original declaration for regression tests.

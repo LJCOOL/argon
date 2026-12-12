@@ -952,6 +952,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
         .{ .name = "fb", .module = host_fb_mod },
         .{ .name = "z2d", .module = host_z2d_mod },
         .{ .name = "log", .module = test_log_mod },
+        .{ .name = "display_effect", .module = host_display_effect_mod },
     }, .step = .{ "run-xu_mini_m_presenter_tests", "Run XU Mini M CPU framebuffer presenter host tests" } });
     _ = addTest(b, test_step, optimize, .{ .root = "src/devices/brick_gles_draw_test.zig", .debug = true, .imports = &.{.{ .name = "art_frame_plan", .module = host_art_frame_plan_mod }}, .step = .{ "run-brick_gles_draw_tests", "Run the Brick GPU draw-list tests" } });
     test_dev_mod.addImport("art_frame_plan", host_art_frame_plan_mod);

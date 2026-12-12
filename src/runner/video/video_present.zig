@@ -40,6 +40,14 @@ pub fn pageFlipReady() bool {
     return framebuffer.mmap_ptr != null and framebuffer.db_enabled and framebuffer.active_pages >= 2;
 }
 
+/// Reports whether the presenter draws core frames synchronously onto the one shown page because the
+/// framebuffer could not be set up for page flipping; only presenters that declare it do this.
+pub fn singlePageReady() bool {
+    if (comptime !@hasDecl(presenter, "presents_single_page")) return false;
+    const framebuffer = &video_state.current().framebuffer;
+    return framebuffer.mmap_ptr != null and !framebuffer.db_enabled and presenter.displayReady();
+}
+
 /// Reports whether page flipping is available and the display is ready.
 pub fn presentReady() bool {
     return pageFlipReady() and presenter.displayReady();

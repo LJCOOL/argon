@@ -296,3 +296,105 @@ test "writePage prefers the rotator and falls back to one CPU pass" {
         try expectRotated(o, &fake, 1, src);
     }
 }
+
+const BlendStub = struct {
+    calls: u32 = 0,
+
+    fn copy(_: *anyopaque, _: *const display.Copy) bool {
+        return false;
+    }
+
+    fn blend(ctx: *anyopaque, _: *const display.Blend) bool {
+        const self: *BlendStub = @ptrCast(@alignCast(ctx));
+        self.calls += 1;
+        return false;
+    }
+
+    fn rotator(self: *BlendStub) display.Rotator {
+        return .{ .ctx = self, .copyFn = copy, .blendFn = blend };
+    }
+};
+
+/// Opens a one-page display over `fake` and fills it with opaque blue.
+fn bluePage(comptime o: PanelOrientation, allocator: std.mem.Allocator, fake: *FakeFb, rotator: ?display.Rotator) !display.Display(o) {
+    var d = try display.Display(o).openFb(fake.fb(), rotator);
+    const blue = try allocator.alloc(u32, W * H);
+    defer allocator.free(blue);
+    @memset(blue, 0xff0000ff);
+    try d.present(blue);
+    return d;
+}
+
+test "blendPage blends a straight layer on the CPU when no rotator takes it" {
+    const allocator = std.testing.allocator;
+    inline for (orientations) |o| {
+        var fake = try FakeFb.create(allocator, o, 1);
+        defer fake.destroy(allocator);
+        var d = try bluePage(o, allocator, &fake, null);
+        defer d.close();
+        const layer = [_]u32{ 0x80ff0000, 0x00000000 };
+        try d.blendPage(0, &layer, 2, .straight, .{ .x = 0, .y = 0, .width = 2, .height = 1 });
+        const out = try allocator.alloc(u32, W * H);
+        defer allocator.free(out);
+        try d.readShown(out);
+        try std.testing.expectEqual(@as(u32, 0xff80007f), out[0]);
+        try std.testing.expectEqual(@as(u32, 0xff0000ff), out[1]);
+    }
+}
+
+test "blendPage blends a premultiplied layer" {
+    const allocator = std.testing.allocator;
+    var fake = try FakeFb.create(allocator, .rotated_90, 1);
+    defer fake.destroy(allocator);
+    var d = try bluePage(.rotated_90, allocator, &fake, null);
+    defer d.close();
+    const layer = [_]u32{0x80800000};
+    try d.blendPage(0, &layer, 1, .premultiplied, .{ .x = 5, .y = 7, .width = 1, .height = 1 });
+    const out = try allocator.alloc(u32, W * H);
+    defer allocator.free(out);
+    try d.readShown(out);
+    try std.testing.expectEqual(@as(u32, 0xff80007f), out[7 * W + 5]);
+}
+
+test "blendPage falls back to the CPU when blendFn declines" {
+    const allocator = std.testing.allocator;
+    var fake = try FakeFb.create(allocator, .rotated_90, 1);
+    defer fake.destroy(allocator);
+    var stub: BlendStub = .{};
+    var d = try bluePage(.rotated_90, allocator, &fake, stub.rotator());
+    defer d.close();
+    const layer = [_]u32{0x80ff0000};
+    try d.blendPage(0, &layer, 1, .straight, .{ .x = 0, .y = 0, .width = 1, .height = 1 });
+    try std.testing.expectEqual(@as(u32, 1), stub.calls);
+    const out = try allocator.alloc(u32, W * H);
+    defer allocator.free(out);
+    try d.readShown(out);
+    try std.testing.expectEqual(@as(u32, 0xff80007f), out[0]);
+}
+
+test "blendPage at the bottom-right edge stays inside the page" {
+    const allocator = std.testing.allocator;
+    var fake = try FakeFb.create(allocator, .rotated_90, 1);
+    defer fake.destroy(allocator);
+    var d = try bluePage(.rotated_90, allocator, &fake, null);
+    defer d.close();
+    var layer: [100]u32 = @splat(0xffffffff);
+    try d.blendPage(0, &layer, 10, .straight, .{ .x = 630, .y = 470, .width = 10, .height = 10 });
+    const out = try allocator.alloc(u32, W * H);
+    defer allocator.free(out);
+    try d.readShown(out);
+    for (0..H) |y| for (0..W) |x| {
+        const inside = x >= 630 and y >= 470;
+        try std.testing.expectEqual(@as(u32, if (inside) 0xffffffff else 0xff0000ff), out[y * W + x]);
+    };
+}
+
+test "blendPage rejects a rect off the screen" {
+    const allocator = std.testing.allocator;
+    var fake = try FakeFb.create(allocator, .rotated_90, 1);
+    defer fake.destroy(allocator);
+    var d = try bluePage(.rotated_90, allocator, &fake, null);
+    defer d.close();
+    var layer: [10]u32 = @splat(0);
+    try std.testing.expectError(error.FrameSize, d.blendPage(0, &layer, 10, .straight, .{ .x = 635, .y = 0, .width = 10, .height = 1 }));
+}

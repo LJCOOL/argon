@@ -11,7 +11,7 @@ const compose = @import("compose.zig");
 const de_session = @import("de_session.zig");
 const frame_slots = @import("frame_slots.zig");
 const layer_plan = @import("layer_plan.zig");
-const lcd_mask = @import("lcd_mask.zig");
+const lcd_mask = @import("../lcd_mask.zig");
 
 const Slot = frame_slots.Slot;
 const screen_width = de_session.screen_width;

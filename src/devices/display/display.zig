@@ -35,11 +35,103 @@ pub const Copy = struct {
     dst_offset_bytes: usize,
 };
 
+/// Names a logical rectangle on the screen.
+pub const Rect = @import("../frame_request.zig").Rect;
+
+/// Describes one scaled copy: a small upright image stretched into a logical rectangle of a panel-order page.
+pub const ScaledCopy = struct {
+    /// Gives the panel turn to apply.
+    orientation: PanelOrientation,
+    /// Holds the source image, `src_stride_px * src_height` pixels.
+    src: []const u32,
+    /// Gives the source width in pixels.
+    src_width: u32,
+    /// Gives the source height in pixels.
+    src_height: u32,
+    /// Gives the source row stride in pixels.
+    src_stride_px: u32,
+    /// Places the scaled image in upright logical screen pixels.
+    rect: Rect,
+    /// Gives the logical screen width in pixels.
+    screen_width: u32,
+    /// Gives the logical screen height in pixels.
+    screen_height: u32,
+    /// Holds the destination fb page.
+    dst: []u32,
+    /// Gives the destination row stride in pixels.
+    dst_stride_px: u32,
+    /// Gives the page's byte offset from the start of the framebuffer, for physical addressing.
+    dst_offset_bytes: usize,
+};
+
+/// Says whether a layer's colour channels are already multiplied by its alpha.
+pub const Alpha = enum { straight, premultiplied };
+
+/// Describes one layer blended src-over onto a logical rectangle of a panel-order page.
+pub const Blend = struct {
+    /// Gives the panel turn to apply.
+    orientation: PanelOrientation,
+    /// Holds the layer's upright pixels for exactly `rect`; row 0 is the rect's top row.
+    src: []const u32,
+    /// Gives the layer's row stride in pixels.
+    src_stride_px: u32,
+    /// Says how the layer's colours relate to its alpha.
+    alpha: Alpha,
+    /// Places the layer in upright logical screen pixels.
+    rect: Rect,
+    /// Gives the logical screen width in pixels.
+    screen_width: u32,
+    /// Gives the logical screen height in pixels.
+    screen_height: u32,
+    /// Holds the destination fb page, which is also the blend's background.
+    dst: []u32,
+    /// Gives the destination row stride in pixels.
+    dst_stride_px: u32,
+    /// Gives the page's byte offset from the start of the framebuffer, for physical addressing.
+    dst_offset_bytes: usize,
+};
+
 /// Copies a logical frame into a panel-order fb page in hardware; `copyFn` returns false to fall back to CPU.
+/// `scaleFn`, when set, also scales; it returns false to fall back to the CPU's nearest-neighbour copy.
 pub const Rotator = struct {
     ctx: *anyopaque,
     copyFn: *const fn (ctx: *anyopaque, job: *const Copy) bool,
+    scaleFn: ?*const fn (ctx: *anyopaque, job: *const ScaledCopy) bool = null,
+    /// Blends a layer onto the page in hardware; returns false to fall back to the CPU blend.
+    blendFn: ?*const fn (ctx: *anyopaque, job: *const Blend) bool = null,
 };
+
+/// Reports whether `rect` lies inside a `width` by `height` screen and is not empty.
+pub fn rectFits(rect: Rect, width: u32, height: u32) bool {
+    return rect.width != 0 and rect.height != 0 and rect.x <= width and rect.width <= width - rect.x and
+        rect.y <= height and rect.height <= height - rect.y;
+}
+
+/// Scales `job.src` into `job.rect` of the page: through `rotator` when it takes the job, otherwise with
+/// nearest-neighbour sampling on the CPU. Pixels outside the rectangle stay untouched. Returns whether
+/// the hardware did it.
+pub fn writeScaledPage(comptime o: PanelOrientation, rotator: ?Rotator, job: *const ScaledCopy) bool {
+    if (rotator) |r| if (r.scaleFn) |scale| if (scale(r.ctx, job)) return true;
+    const rect = job.rect;
+    for (0..rect.height) |y| {
+        const sy = y * job.src_height / rect.height;
+        const row = job.src[sy * job.src_stride_px ..];
+        for (0..rect.width) |x| {
+            const sx = x * job.src_width / rect.width;
+            const p = panel_order.point(o, rect.x + @as(u32, @intCast(x)), rect.y + @as(u32, @intCast(y)), job.screen_width, job.screen_height);
+            job.dst[@as(usize, p.y) * job.dst_stride_px + p.x] = row[sx];
+        }
+    }
+    return false;
+}
+
+/// Blends `job.src` onto `job.rect` of the page: through `rotator` when it takes the job, otherwise
+/// on the CPU, so the layer is never dropped. Returns whether the hardware did it.
+pub fn writeBlendPage(comptime o: PanelOrientation, rotator: ?Rotator, job: *const Blend) bool {
+    if (rotator) |r| if (r.blendFn) |blendFn| if (blendFn(r.ctx, job)) return true;
+    rotate.blend(o, job);
+    return false;
+}
 
 /// Writes an upright `width` by `height` logical frame into one panel-order page: through `rotator`
 /// when it takes the job, otherwise in one CPU pass. Frame owners that pan pages themselves (the
@@ -190,6 +282,63 @@ pub fn Display(comptime o: PanelOrientation) type {
             if (index >= self.pageCount()) return error.WriteFailed;
             const view = self.seam() orelse return error.WriteFailed;
             self.layout.fill(view, index, Writer{ .display = self, .logical = logical[0..self.pixels()] });
+        }
+
+        /// Clears page `index` to opaque black without panning.
+        pub fn clearPage(self: *Self, index: u32) Error!void {
+            if (index >= self.pageCount()) return error.WriteFailed;
+            const view = self.seam() orelse return error.WriteFailed;
+            @memset(self.layout.page(view, index), 0xff000000);
+        }
+
+        /// Scales a `src_width` by `src_height` image (rows `src_stride_px` apart) into `rect` of page
+        /// `index` without panning; pixels outside `rect` keep their contents. Returns whether the
+        /// hardware scaler did it (false means the CPU fallback ran).
+        pub fn fillPageScaled(self: *Self, index: u32, src: []const u32, src_width: u32, src_height: u32, src_stride_px: u32, rect: Rect) Error!bool {
+            if (src_width == 0 or src_height == 0 or src_stride_px < src_width) return error.FrameSize;
+            if (src.len < @as(usize, src_stride_px) * (src_height - 1) + src_width) return error.FrameSize;
+            if (!rectFits(rect, self.width, self.height)) return error.FrameSize;
+            if (index >= self.pageCount()) return error.WriteFailed;
+            const view = self.seam() orelse return error.WriteFailed;
+            const job: ScaledCopy = .{
+                .orientation = o,
+                .src = src,
+                .src_width = src_width,
+                .src_height = src_height,
+                .src_stride_px = src_stride_px,
+                .rect = rect,
+                .screen_width = self.width,
+                .screen_height = self.height,
+                .dst = self.layout.page(view, index),
+                .dst_stride_px = view.line_length / 4,
+                .dst_offset_bytes = @as(usize, index) * self.layout.page_bytes,
+            };
+            const hardware = writeScaledPage(o, self.rotator, &job);
+            pages.barrier();
+            return hardware;
+        }
+
+        /// Blends an upright layer (rows `src_stride_px` apart, row 0 at the rect's top) src-over onto
+        /// `rect` of page `index` without panning.
+        pub fn blendPage(self: *Self, index: u32, src: []const u32, src_stride_px: u32, alpha: Alpha, rect: Rect) Error!void {
+            if (!rectFits(rect, self.width, self.height) or src_stride_px < rect.width) return error.FrameSize;
+            if (src.len < @as(usize, src_stride_px) * (rect.height - 1) + rect.width) return error.FrameSize;
+            if (index >= self.pageCount()) return error.WriteFailed;
+            const view = self.seam() orelse return error.WriteFailed;
+            const job: Blend = .{
+                .orientation = o,
+                .src = src,
+                .src_stride_px = src_stride_px,
+                .alpha = alpha,
+                .rect = rect,
+                .screen_width = self.width,
+                .screen_height = self.height,
+                .dst = self.layout.page(view, index),
+                .dst_stride_px = view.line_length / 4,
+                .dst_offset_bytes = @as(usize, index) * self.layout.page_bytes,
+            };
+            _ = writeBlendPage(o, self.rotator, &job);
+            pages.barrier();
         }
 
         /// Reads the shown page back into an upright logical frame.

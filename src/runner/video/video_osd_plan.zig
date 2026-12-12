@@ -151,8 +151,14 @@ pub const SETTINGS_CARD_X_LOGICAL: u32 = (device.config.screen_width - osd.SETTI
 /// Gives the card top edge in logical pixels.
 pub const CARD_Y_LOGICAL: u32 = device.config.screen_height - osd.CARD_MARGIN_BOTTOM - osd.CARD_H;
 
+/// Places the badge's left edge 8 px in from the right of a `screen_width` screen, but no further
+/// right than 664, where it sits on Flip and Brick.
+pub fn badgeX(screen_width: u32) u32 {
+    return @min(664, screen_width - osd.FF_BADGE_W - 8);
+}
+
 /// Gives the badge left edge in logical pixels.
-pub const FF_BADGE_X: u32 = 664;
+pub const FF_BADGE_X: u32 = badgeX(device.config.screen_width);
 
 /// Gives the badge top edge in logical pixels.
 pub const FF_BADGE_Y: u32 = 8;

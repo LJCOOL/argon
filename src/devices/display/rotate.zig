@@ -5,6 +5,45 @@ const PanelOrientation = @import("../config.zig").PanelOrientation;
 const panel_order = @import("../panel_order.zig");
 
 const tile: u32 = 8;
+const Blend = @import("display.zig").Blend;
+
+/// Blends a straight-alpha `over` onto `under` (src-over), giving an opaque pixel; `/0xff` rounds down.
+pub fn blendStraight(under: u32, over: u32) u32 {
+    const alpha = over >> 24;
+    if (alpha == 0) return under;
+    const inverse = 0xff - alpha;
+    const red = (((over >> 16) & 0xff) * alpha + ((under >> 16) & 0xff) * inverse) / 0xff;
+    const green = (((over >> 8) & 0xff) * alpha + ((under >> 8) & 0xff) * inverse) / 0xff;
+    const blue = ((over & 0xff) * alpha + (under & 0xff) * inverse) / 0xff;
+    return 0xff000000 | (red << 16) | (green << 8) | blue;
+}
+
+/// Blends a premultiplied `over` onto `under` (src-over), giving an opaque pixel.
+pub fn blendPremultiplied(under: u32, over: u32) u32 {
+    const alpha = over >> 24;
+    if (alpha == 0 and over & 0xffffff == 0) return under;
+    const inverse = 0xff - alpha;
+    const red: u32 = @min(0xff, ((over >> 16) & 0xff) + ((under >> 16) & 0xff) * inverse / 0xff);
+    const green: u32 = @min(0xff, ((over >> 8) & 0xff) + ((under >> 8) & 0xff) * inverse / 0xff);
+    const blue: u32 = @min(0xff, (over & 0xff) + (under & 0xff) * inverse / 0xff);
+    return 0xff000000 | (red << 16) | (green << 8) | blue;
+}
+
+/// Blends the upright layer `job.src` src-over onto `job.rect` of the panel-order page on the CPU.
+pub fn blend(comptime o: PanelOrientation, job: *const Blend) void {
+    const r = job.rect;
+    for (0..r.height) |y| {
+        const row = job.src[y * job.src_stride_px ..][0..r.width];
+        for (row, 0..) |over, x| {
+            const p = panel_order.point(o, r.x + @as(u32, @intCast(x)), r.y + @as(u32, @intCast(y)), job.screen_width, job.screen_height);
+            const pixel = &job.dst[@as(usize, p.y) * job.dst_stride_px + p.x];
+            pixel.* = switch (job.alpha) {
+                .straight => blendStraight(pixel.*, over),
+                .premultiplied => blendPremultiplied(pixel.*, over),
+            };
+        }
+    }
+}
 
 /// Copies a tight `src_w` by `src_h` image into `dst` rows of `dst_stride_px` pixels in panel order.
 /// Reads row-major in 8x8 tiles; pixels past the physical width of each row stay untouched.

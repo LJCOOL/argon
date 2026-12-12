@@ -1,9 +1,9 @@
-//! Builds the full-screen LCD grid mask for the Brick's upright panel: the Flip's unrotated
-//! mask with source columns read forward.
+//! Builds the full-screen LCD grid mask for an upright logical image: the Flip's unrotated
+//! mask with source columns read forward. Shared by the Brick and XU Mini M presenters.
 
 const std = @import("std");
 const display_effect = @import("display_effect");
-const frame_request = @import("../frame_request.zig");
+const frame_request = @import("frame_request.zig");
 
 /// The geometry that fully determines a mask.
 pub const Key = struct { source_w: u32, source_h: u32, draw_w: u32, draw_h: u32, rect: frame_request.Rect };

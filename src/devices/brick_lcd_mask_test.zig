@@ -2,7 +2,7 @@
 
 const std = @import("std");
 const display_effect = @import("display_effect");
-const lcd_mask = @import("brick/lcd_mask.zig");
+const lcd_mask = @import("lcd_mask.zig");
 
 const width = 1024;
 const height = 768;

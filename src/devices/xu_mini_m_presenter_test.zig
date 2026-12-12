@@ -243,8 +243,6 @@ test "frame presenter rotates a display image into its page" {
     try std.testing.expectEqual(@as(u32, 0xff000000) | (11 * W + 13), fake.pixel(1, 13, 11));
     try std.testing.expectEqual(@as(u32, 0), fake.pixel(0, 13, 11));
 
-    const with_osd = frame_request.FrameRequest{ .content = .display_image, .osd = .{ .x = 0, .y = 0, .width = 8, .height = 8 } };
-    try std.testing.expect(fb_frame_presenter.beginFrame(&with_osd) == null);
 }
 
 test "heap display memory allocates and frees" {
@@ -305,4 +303,361 @@ test "XU config turns the logical screen a quarter turn onto the panel" {
     try std.testing.expectEqual(.rotated_90, O);
     try std.testing.expectEqual(@as(u32, 480), PHYS.w);
     try std.testing.expectEqual(@as(u32, 640), PHYS.h);
+}
+
+fn scaledRequest(page: u32, staged_w: u32, staged_h: u32, rect: frame_request.Rect) frame_request.FrameRequest {
+    return .{ .content = .{ .core = .{
+        .source_width = staged_w,
+        .source_height = staged_h,
+        .source_format = .xrgb8888,
+        .staged = .{ .width = staged_w, .height = staged_h, .stride_bytes = staged_w * 4 },
+        .staging = .device_scaled,
+        .viewport = .{ .x_offset = rect.x, .y_offset = rect.y, .draw_width = rect.width, .draw_height = rect.height, .safe_width = rect.width, .safe_height = rect.height },
+        .effect = .none,
+    } }, .page = page };
+}
+
+test "frame presenter scales a device-scaled core frame into its viewport on black" {
+    const allocator = std.testing.allocator;
+    var fake = try FakeFb.create(allocator, 2);
+    defer fake.destroy(allocator);
+    @memset(fake.mapped, 0x55);
+    fb_frame_presenter.withFb(fake.fb());
+    defer fb_frame_presenter.withFb(null);
+    try std.testing.expect(fb_frame_presenter.init(.{ .fd = -1, .page_count = 2, .line_length_bytes = PHYS.w * 4, .rows = PHYS.h, .virtual_rows = PHYS.h * 2, .mapped = true, .buffered = true }));
+    defer fb_frame_presenter.deinit();
+
+    // A 4x2 image stretched 2x into a 8x4 rect at (100, 50).
+    const rect: frame_request.Rect = .{ .x = 100, .y = 50, .width = 8, .height = 4 };
+    const request = scaledRequest(0, 4, 2, rect);
+    const frame = fb_frame_presenter.beginFrame(&request) orelse return error.NoFrame;
+    const staging = fb_frame_presenter.stagingPixels(frame) orelse return error.NoStaging;
+    for (0..8) |i| staging[i] = 0xff000000 | @as(u32, @intCast(i + 1));
+    try std.testing.expectEqual(fb_frame_presenter.Status.presented, fb_frame_presenter.present(frame));
+
+    try std.testing.expectEqual(@as(u32, 0xff000001), fake.pixel(0, 100, 50));
+    try std.testing.expectEqual(@as(u32, 0xff000001), fake.pixel(0, 101, 51));
+    try std.testing.expectEqual(@as(u32, 0xff000004), fake.pixel(0, 107, 50));
+    try std.testing.expectEqual(@as(u32, 0xff000008), fake.pixel(0, 107, 53));
+    // Borders are cleared to black; the other page is untouched.
+    try std.testing.expectEqual(@as(u32, 0xff000000), fake.pixel(0, 0, 0));
+    try std.testing.expectEqual(@as(u32, 0xff000000), fake.pixel(0, 108, 50));
+    try std.testing.expectEqual(@as(u32, 0x55555555), fake.pixel(1, 0, 0));
+
+    // Software recovery rebuilds the same logical image.
+    const page = try allocator.alloc(u8, W * H * 4);
+    defer allocator.free(page);
+    try std.testing.expect(fb_frame_presenter.recoverFrame(frame, page));
+    const logical: []align(1) const u32 = std.mem.bytesAsSlice(u32, page);
+    try std.testing.expectEqual(@as(u32, 0xff000008), logical[53 * W + 107]);
+    try std.testing.expectEqual(@as(u32, 0xff000000), logical[0]);
+}
+
+test "frame presenter leaves clipped or effected device-scaled frames to software" {
+    var clipped = scaledRequest(0, 4, 2, .{ .x = 0, .y = 0, .width = 8, .height = 4 });
+    clipped.content.core.viewport.safe_width = 6;
+    try std.testing.expect(fb_frame_presenter.deviceScaled(clipped.content.core) == null);
+    const outside = scaledRequest(0, 4, 2, .{ .x = W - 4, .y = 0, .width = 8, .height = 4 });
+    try std.testing.expect(fb_frame_presenter.deviceScaled(outside.content.core) == null);
+    var padded = scaledRequest(0, 4, 2, .{ .x = 0, .y = 0, .width = 8, .height = 4 });
+    padded.content.core.staged.stride_bytes = 32;
+    try std.testing.expect(fb_frame_presenter.deviceScaled(padded.content.core) == null);
+    const fits = scaledRequest(0, 4, 2, .{ .x = 0, .y = 0, .width = W, .height = H });
+    try std.testing.expect(fb_frame_presenter.deviceScaled(fits.content.core) != null);
+}
+
+test "frame presenter blends the LCD grid over a CPU-scaled core frame" {
+    const allocator = std.testing.allocator;
+    var fake = try FakeFb.create(allocator, 2);
+    defer fake.destroy(allocator);
+    fb_frame_presenter.withFb(fake.fb());
+    defer fb_frame_presenter.withFb(null);
+    try std.testing.expect(fb_frame_presenter.init(.{ .fd = -1, .page_count = 2, .line_length_bytes = PHYS.w * 4, .rows = PHYS.h, .virtual_rows = PHYS.h * 2, .mapped = true, .buffered = true }));
+    defer fb_frame_presenter.deinit();
+
+    // A 160x144 source at 3x in a 480x432 viewport at (80, 24).
+    var cols: [480]u32 = undefined;
+    var rows: [432]u32 = undefined;
+    for (&cols, 0..) |*c, i| c.* = @intCast(i / 3);
+    for (&rows, 0..) |*r, i| r.* = @intCast(i / 3);
+    const request = frame_request.FrameRequest{ .content = .{ .core = .{
+        .source_width = 160,
+        .source_height = 144,
+        .source_format = .xrgb8888,
+        .staged = .{ .width = W, .height = H, .stride_bytes = W * 4 },
+        .staging = .cpu_scaled,
+        .viewport = .{ .x_offset = 80, .y_offset = 24, .draw_width = 480, .draw_height = 432, .safe_width = 480, .safe_height = 432 },
+        .effect = .{ .lcd = .{ .source_columns = &cols, .source_rows = &rows } },
+    } }, .page = 1 };
+
+    for (0..2) |_| {
+        const frame = fb_frame_presenter.beginFrame(&request) orelse return error.NoFrame;
+        const staging = fb_frame_presenter.stagingPixels(frame) orelse return error.NoStaging;
+        @memset(staging, 0xffffffff);
+        try std.testing.expectEqual(fb_frame_presenter.Status.presented, fb_frame_presenter.present(frame));
+        // The grid darkens the viewport's first row and column; the border keeps its pixels.
+        try std.testing.expect(fake.pixel(1, 80, 24) != 0xffffffff);
+        try std.testing.expect(fake.pixel(1, 100, 24) != 0xffffffff);
+        try std.testing.expectEqual(@as(u32, 0xffffffff), fake.pixel(1, 79, 24));
+        try std.testing.expectEqual(@as(u32, 0xffffffff), fake.pixel(1, 80, 23));
+        try std.testing.expectEqual(@as(u32, 0xff000000) | 0xffffff, fake.pixel(1, 560, 456));
+    }
+}
+
+fn initFramePresenter(fake: *FakeFb) !void {
+    fb_frame_presenter.withFb(fake.fb());
+    if (!fb_frame_presenter.init(.{ .fd = -1, .page_count = 2, .line_length_bytes = PHYS.w * 4, .rows = PHYS.h, .virtual_rows = PHYS.h * 2, .mapped = true, .buffered = true })) return error.InitFailed;
+}
+
+fn cpuScaledRequest(page: u32) frame_request.FrameRequest {
+    return .{ .content = .{ .core = .{
+        .source_width = W,
+        .source_height = H,
+        .source_format = .xrgb8888,
+        .staged = .{ .width = W, .height = H, .stride_bytes = W * 4 },
+        .staging = .cpu_scaled,
+        .viewport = .{ .x_offset = 0, .y_offset = 0, .draw_width = W, .draw_height = H, .safe_width = W, .safe_height = H },
+        .effect = .none,
+    } }, .page = page };
+}
+
+fn layerPixels(layer: fb_frame_presenter.Layer) ![]align(1) u32 {
+    const bytes = fb_frame_presenter.layerBytes(layer) orelse return error.NoLayer;
+    return std.mem.bytesAsSlice(u32, bytes);
+}
+
+fn fillTile(layer: fb_frame_presenter.Layer, width: u32, height: u32, color: u32) !void {
+    const pixels = try layerPixels(layer);
+    const stride = (fb_frame_presenter.layerStrideBytes(layer) orelse return error.NoLayer) / 4;
+    for (0..height) |y| for (0..width) |x| {
+        pixels[y * stride + x] = color;
+    };
+}
+
+test "frame presenter accepts an overlay frame and blends each rect" {
+    const allocator = std.testing.allocator;
+    var fake = try FakeFb.create(allocator, 2);
+    defer fake.destroy(allocator);
+    try initFramePresenter(&fake);
+    defer fb_frame_presenter.withFb(null);
+    defer fb_frame_presenter.deinit();
+
+    const a: frame_request.Rect = .{ .x = 0, .y = 0, .width = 40, .height = H };
+    const b: frame_request.Rect = .{ .x = 600, .y = 0, .width = 40, .height = H };
+    var request = cpuScaledRequest(1);
+    request.overlay = .{ .rects = .{ a, b, undefined, undefined, undefined }, .len = 2 };
+    const frame = fb_frame_presenter.beginFrame(&request) orelse return error.NoFrame;
+    const overlay = try layerPixels(.overlay);
+    @memset(overlay, 0);
+    for (0..H) |y| for ([_]u32{ 0, 39, 600, 639 }) |x| {
+        overlay[y * W + x] = 0xff00ff00;
+    };
+    const staging = fb_frame_presenter.stagingPixels(frame) orelse return error.NoStaging;
+    @memset(staging, 0xff123456);
+    try std.testing.expectEqual(fb_frame_presenter.Status.presented, fb_frame_presenter.present(frame));
+    try std.testing.expectEqual(@as(u32, 0xff00ff00), fake.pixel(1, 0, 0));
+    try std.testing.expectEqual(@as(u32, 0xff00ff00), fake.pixel(1, 39, 200));
+    try std.testing.expectEqual(@as(u32, 0xff00ff00), fake.pixel(1, 639, 479));
+    try std.testing.expectEqual(@as(u32, 0xff123456), fake.pixel(1, 20, 20));
+    try std.testing.expectEqual(@as(u32, 0xff123456), fake.pixel(1, 320, 240));
+}
+
+test "frame presenter accepts an overlay with no rects" {
+    const allocator = std.testing.allocator;
+    var fake = try FakeFb.create(allocator, 2);
+    defer fake.destroy(allocator);
+    try initFramePresenter(&fake);
+    defer fb_frame_presenter.withFb(null);
+    defer fb_frame_presenter.deinit();
+
+    var request = cpuScaledRequest(0);
+    request.overlay = .{ .rects = undefined, .len = 0 };
+    const frame = fb_frame_presenter.beginFrame(&request) orelse return error.NoFrame;
+    @memset(try layerPixels(.overlay), 0xffff0000);
+    const staging = fb_frame_presenter.stagingPixels(frame) orelse return error.NoStaging;
+    @memset(staging, 0xff123456);
+    try std.testing.expectEqual(fb_frame_presenter.Status.presented, fb_frame_presenter.present(frame));
+    try std.testing.expectEqual(@as(u32, 0xff123456), fake.pixel(0, 0, 0));
+    try std.testing.expectEqual(@as(u32, 0xff123456), fake.pixel(0, 639, 479));
+}
+
+test "frame presenter blends the OSD tile over a device-scaled frame" {
+    const allocator = std.testing.allocator;
+    var fake = try FakeFb.create(allocator, 2);
+    defer fake.destroy(allocator);
+    try initFramePresenter(&fake);
+    defer fb_frame_presenter.withFb(null);
+    defer fb_frame_presenter.deinit();
+
+    var request = scaledRequest(0, 160, 144, .{ .x = 80, .y = 24, .width = 480, .height = 432 });
+    request.osd = .{ .x = 16, .y = 16, .width = 64, .height = 32 };
+    const frame = fb_frame_presenter.beginFrame(&request) orelse return error.NoFrame;
+    try fillTile(.osd, 64, 32, 0xffabcdef);
+    const staging = fb_frame_presenter.stagingPixels(frame) orelse return error.NoStaging;
+    @memset(staging[0 .. 160 * 144], 0xff00ff00);
+    try std.testing.expectEqual(fb_frame_presenter.Status.presented, fb_frame_presenter.present(frame));
+    try std.testing.expectEqual(@as(u32, 0xffabcdef), fake.pixel(0, 16, 16));
+    try std.testing.expectEqual(@as(u32, 0xffabcdef), fake.pixel(0, 79, 47));
+    try std.testing.expectEqual(@as(u32, 0xff000000), fake.pixel(0, 15, 16));
+    try std.testing.expectEqual(@as(u32, 0xff00ff00), fake.pixel(0, 80, 48));
+    try std.testing.expectEqual(@as(u32, 0xff00ff00), fake.pixel(0, 300, 200));
+}
+
+test "frame presenter blends the badge above the OSD" {
+    const allocator = std.testing.allocator;
+    var fake = try FakeFb.create(allocator, 2);
+    defer fake.destroy(allocator);
+    try initFramePresenter(&fake);
+    defer fb_frame_presenter.withFb(null);
+    defer fb_frame_presenter.deinit();
+
+    var request = cpuScaledRequest(0);
+    request.osd = .{ .x = 100, .y = 100, .width = 64, .height = 32 };
+    request.badge = .{ .x = 120, .y = 110, .width = 40, .height = 16 };
+    const frame = fb_frame_presenter.beginFrame(&request) orelse return error.NoFrame;
+    try fillTile(.osd, 64, 32, 0xffff0000);
+    try fillTile(.badge, 40, 16, 0xff0000ff);
+    const staging = fb_frame_presenter.stagingPixels(frame) orelse return error.NoStaging;
+    @memset(staging, 0xff000000);
+    try std.testing.expectEqual(fb_frame_presenter.Status.presented, fb_frame_presenter.present(frame));
+    try std.testing.expectEqual(@as(u32, 0xff0000ff), fake.pixel(0, 130, 115));
+    try std.testing.expectEqual(@as(u32, 0xffff0000), fake.pixel(0, 101, 101));
+}
+
+test "dual-screen frames still fall back" {
+    const allocator = std.testing.allocator;
+    var fake = try FakeFb.create(allocator, 2);
+    defer fake.destroy(allocator);
+    try initFramePresenter(&fake);
+    defer fb_frame_presenter.withFb(null);
+    defer fb_frame_presenter.deinit();
+    const request = frame_request.FrameRequest{ .content = .{ .dual_screen = undefined } };
+    try std.testing.expect(fb_frame_presenter.beginFrame(&request) == null);
+}
+
+var lcd_cols: [480]u32 = undefined;
+var lcd_rows: [432]u32 = undefined;
+
+fn lcdRequest() frame_request.FrameRequest {
+    for (&lcd_cols, 0..) |*c, i| c.* = @intCast(i / 3);
+    for (&lcd_rows, 0..) |*r, i| r.* = @intCast(i / 3);
+    return .{ .content = .{ .core = .{
+        .source_width = 160,
+        .source_height = 144,
+        .source_format = .xrgb8888,
+        .staged = .{ .width = W, .height = H, .stride_bytes = W * 4 },
+        .staging = .cpu_scaled,
+        .viewport = .{ .x_offset = 80, .y_offset = 24, .draw_width = 480, .draw_height = 432, .safe_width = 480, .safe_height = 432 },
+        .effect = .{ .lcd = .{ .source_columns = &lcd_cols, .source_rows = &lcd_rows } },
+    } }, .page = 0 };
+}
+
+test "frame presenter blends LCD below the OSD" {
+    const allocator = std.testing.allocator;
+    var fake = try FakeFb.create(allocator, 2);
+    defer fake.destroy(allocator);
+    try initFramePresenter(&fake);
+    defer fb_frame_presenter.withFb(null);
+    defer fb_frame_presenter.deinit();
+
+    var request = lcdRequest();
+    request.osd = .{ .x = 80, .y = 24, .width = 64, .height = 32 };
+    const frame = fb_frame_presenter.beginFrame(&request) orelse return error.NoFrame;
+    try fillTile(.osd, 64, 32, 0xff336699);
+    const staging = fb_frame_presenter.stagingPixels(frame) orelse return error.NoStaging;
+    @memset(staging, 0xffffffff);
+    try std.testing.expectEqual(fb_frame_presenter.Status.presented, fb_frame_presenter.present(frame));
+    try std.testing.expectEqual(@as(u32, 0xff336699), fake.pixel(0, 80, 24));
+    try std.testing.expectEqual(@as(u32, 0xff336699), fake.pixel(0, 100, 24));
+    try std.testing.expect(fake.pixel(0, 200, 24) != 0xffffffff);
+}
+
+test "LCD no longer modifies staging" {
+    const allocator = std.testing.allocator;
+    var fake = try FakeFb.create(allocator, 2);
+    defer fake.destroy(allocator);
+    try initFramePresenter(&fake);
+    defer fb_frame_presenter.withFb(null);
+    defer fb_frame_presenter.deinit();
+
+    const request = lcdRequest();
+    const frame = fb_frame_presenter.beginFrame(&request) orelse return error.NoFrame;
+    const staging = fb_frame_presenter.stagingPixels(frame) orelse return error.NoStaging;
+    @memset(staging, 0xffffffff);
+    try std.testing.expectEqual(fb_frame_presenter.Status.presented, fb_frame_presenter.present(frame));
+    for (staging) |pixel| try std.testing.expectEqual(@as(u32, 0xffffffff), pixel);
+}
+
+test "device-scaled pages do not keep layers from earlier frames" {
+    const allocator = std.testing.allocator;
+    var fake = try FakeFb.create(allocator, 2);
+    defer fake.destroy(allocator);
+    try initFramePresenter(&fake);
+    defer fb_frame_presenter.withFb(null);
+    defer fb_frame_presenter.deinit();
+
+    const viewport: frame_request.Rect = .{ .x = 80, .y = 24, .width = 480, .height = 432 };
+    const border: frame_request.Rect = .{ .x = 0, .y = 0, .width = 80, .height = H };
+    for (0..2) |_| {
+        var request = scaledRequest(0, 160, 144, viewport);
+        request.overlay = .{ .rects = .{ border, undefined, undefined, undefined, undefined }, .len = 1 };
+        const frame = fb_frame_presenter.beginFrame(&request) orelse return error.NoFrame;
+        @memset(try layerPixels(.overlay), 0x80ffffff);
+        const staging = fb_frame_presenter.stagingPixels(frame) orelse return error.NoStaging;
+        @memset(staging[0 .. 160 * 144], 0xff00ff00);
+        try std.testing.expectEqual(fb_frame_presenter.Status.presented, fb_frame_presenter.present(frame));
+        // Half-white over black, every frame: the bezel does not build up.
+        try std.testing.expectEqual(@as(u32, 0xff808080), fake.pixel(0, 10, 10));
+    }
+    var request = scaledRequest(0, 160, 144, viewport);
+    request.osd = .{ .x = 0, .y = 0, .width = 64, .height = 32 };
+    var frame = fb_frame_presenter.beginFrame(&request) orelse return error.NoFrame;
+    try fillTile(.osd, 64, 32, 0xffabcdef);
+    try std.testing.expectEqual(fb_frame_presenter.Status.presented, fb_frame_presenter.present(frame));
+    try std.testing.expectEqual(@as(u32, 0xffabcdef), fake.pixel(0, 10, 10));
+    // The OSD is dismissed: its border pixels go back to black.
+    request.osd = null;
+    frame = fb_frame_presenter.beginFrame(&request) orelse return error.NoFrame;
+    try std.testing.expectEqual(fb_frame_presenter.Status.presented, fb_frame_presenter.present(frame));
+    try std.testing.expectEqual(@as(u32, 0xff000000), fake.pixel(0, 10, 10));
+}
+
+test "an OSD tile partly below the screen stays on the presenter" {
+    const allocator = std.testing.allocator;
+    var fake = try FakeFb.create(allocator, 2);
+    defer fake.destroy(allocator);
+    try initFramePresenter(&fake);
+    defer fb_frame_presenter.withFb(null);
+    defer fb_frame_presenter.deinit();
+
+    var request = cpuScaledRequest(0);
+    request.osd = .{ .x = 100, .y = 470, .width = 64, .height = 32 };
+    const frame = fb_frame_presenter.beginFrame(&request) orelse return error.NoFrame;
+    try fillTile(.osd, 64, 32, 0xff336699);
+    const staging = fb_frame_presenter.stagingPixels(frame) orelse return error.NoStaging;
+    @memset(staging, 0xff000000);
+    try std.testing.expectEqual(fb_frame_presenter.Status.presented, fb_frame_presenter.present(frame));
+    try std.testing.expectEqual(@as(u32, 0xff336699), fake.pixel(0, 100, 470));
+    try std.testing.expectEqual(@as(u32, 0xff336699), fake.pixel(0, 163, 479));
+}
+
+test "frame presenter scales and blends onto a single-page framebuffer" {
+    const allocator = std.testing.allocator;
+    var fake = try FakeFb.create(allocator, 1);
+    defer fake.destroy(allocator);
+    fb_frame_presenter.withFb(fake.fb());
+    defer fb_frame_presenter.withFb(null);
+    try std.testing.expect(fb_frame_presenter.init(.{ .fd = -1, .page_count = 3, .line_length_bytes = PHYS.w * 4, .rows = PHYS.h, .virtual_rows = PHYS.h, .mapped = true, .buffered = false }));
+    defer fb_frame_presenter.deinit();
+    try std.testing.expect(fb_frame_presenter.presents_single_page);
+
+    var request = scaledRequest(0, 160, 144, .{ .x = 0, .y = 0, .width = W, .height = H });
+    request.badge = .{ .x = 552, .y = 8, .width = 80, .height = 32 };
+    const frame = fb_frame_presenter.beginFrame(&request) orelse return error.NoFrame;
+    try fillTile(.badge, 80, 32, 0xffff00ff);
+    const staging = fb_frame_presenter.stagingPixels(frame) orelse return error.NoStaging;
+    @memset(staging[0 .. 160 * 144], 0xff00ff00);
+    try std.testing.expectEqual(fb_frame_presenter.Status.presented, fb_frame_presenter.present(frame));
+    try std.testing.expectEqual(@as(u32, 0xff00ff00), fake.pixel(0, 300, 300));
+    try std.testing.expectEqual(@as(u32, 0xffff00ff), fake.pixel(0, 600, 20));
 }
