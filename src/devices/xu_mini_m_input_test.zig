@@ -23,8 +23,9 @@ fn expectOut(expected: []const t.Event, out: *const t.Output) !void {
 
 const syn = ev(EV_SYN, 0, 0);
 
-test "layout names the gamepad and power key" {
+test "layout names the gamepad, volume keys and power key" {
     try std.testing.expectEqual(t.Source.player, t.sourceForName(layout, "GO-Super Gamepad").?);
+    try std.testing.expectEqual(t.Source.keyboard, t.sourceForName(layout, "rg351-keys").?);
     try std.testing.expectEqual(t.Source.power, t.sourceForName(layout, "rk8xx_pwrkey").?);
     try std.testing.expect(layout.hat_to_dpad);
     try std.testing.expect(layout.hat_inverted);

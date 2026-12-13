@@ -17,6 +17,10 @@ ARGON_ROOT=$ROOT
 PATH=${ARGON_HOOK_PATH:-/usr/sbin:/usr/bin:/sbin:/bin}
 export ARGON_PROFILE ARGON_ROOT PATH
 
+# The volume buttons use gpio_keys, which stock ships as a module and loads from udev; Argon runs no udev.
+insmod "/usr/lib/kernel-overlays/base/lib/modules/$(uname -r)/kernel/drivers/input/keyboard/gpio_keys.ko" >> "$LOG" 2>&1
+log "volume-keys status=$?"
+
 # One-time device probe: runs while its log is absent, so delete .logs/xu-probe.txt to probe again.
 PROBE=$ROOT/boot/xu/argon-xu-probe.sh
 PROBE_LOG=$ROOT/.logs/xu-probe.txt

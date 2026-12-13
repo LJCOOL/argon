@@ -41,7 +41,16 @@ INNER
 #!/bin/sh
 printf 'sleep %s\n' "$*" >> "$EVENTS"
 INNER
-    chmod 755 "$CARD/bin/poweroff" "$CARD/bin/sync" "$CARD/bin/sleep"
+    cat > "$CARD/bin/uname" <<'INNER'
+#!/bin/sh
+[ "$*" = -r ] && echo 4.4.189
+INNER
+    cat > "$CARD/bin/insmod" <<'INNER'
+#!/bin/sh
+printf 'insmod %s\n' "$*" >> "$EVENTS"
+exit "${FAKE_INSMOD_STATUS:-0}"
+INNER
+    chmod 755 "$CARD/bin/poweroff" "$CARD/bin/sync" "$CARD/bin/sleep" "$CARD/bin/uname" "$CARD/bin/insmod"
 }
 
 # Runs the start script with a 30-second watchdog and records its exit status.
@@ -67,6 +76,19 @@ before 'sync' 'poweroff -f' "$EVENTS"
 before 'sleep 3' 'poweroff -f' "$EVENTS"
 contains 'poweroff' "$LOG"
 contains 'argon-xu-start: poweroff' "$CARD/output"
+
+# Stock ships the volume-button driver as a module, so it must load before Argon reads input.
+contains 'insmod /usr/lib/kernel-overlays/base/lib/modules/4.4.189/kernel/drivers/input/keyboard/gpio_keys.ko' "$EVENTS"
+before 'insmod ' 'supervisor ' "$EVENTS"
+contains 'volume-keys status=0' "$LOG"
+
+# A missing or rejected module costs only the volume buttons.
+prepare start-volume-keys-fail
+export FAKE_INSMOD_STATUS=1
+run_start
+contains 'volume-keys status=1' "$LOG"
+contains 'supervisor ARGON_PROFILE=' "$EVENTS"
+unset FAKE_INSMOD_STATUS
 
 prepare start-supervisor-fails
 export FAKE_SUPERVISOR_STATUS=3

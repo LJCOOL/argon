@@ -33,7 +33,7 @@ pub const config = Config.DeviceConfig{
     .KEY_L2 = 313,
     .KEY_R2 = 312,
     .KEY_R = 311,
-    // The volume buttons produced no events on the device; these codes stay unused and harmless.
+    // From the stock device tree's "rg351-keys" gpio-keys node.
     .KEY_VOL_UP = 115,
     .KEY_VOL_DOWN = 114,
     // BTN_TRIGGER_HAPPY1.

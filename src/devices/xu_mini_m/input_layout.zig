@@ -6,6 +6,8 @@ const c = @import("../xu_mini_m.zig").config;
 /// Lists the XU Mini M's evdev devices and the source each feeds.
 const sources = [_]translate.SourceName{
     .{ .name = "GO-Super Gamepad", .source = .player },
+    // The volume buttons; argon-xu-start loads the gpio_keys module that creates this device.
+    .{ .name = "rg351-keys", .source = .keyboard },
     .{ .name = "rk8xx_pwrkey", .source = .power },
 };
 
