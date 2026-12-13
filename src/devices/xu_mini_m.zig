@@ -18,7 +18,7 @@ pub const config = Config.DeviceConfig{
     .panel_orientation = .rotated_90,
     .device_display_name = "XU MINI M",
     .capabilities = .{
-        // "rockchip,rk817-codec Headphones" reports SW_HEADPHONE_INSERT.
+        // "rockchip,rk817-codec Headphones" reports SW_HEADPHONE_INSERT, inverted (see `pluggedFromSwitches`).
         .headphone_jack = true,
         // The codec's Playback Path boots OFF; the backend's writeMuteGpio routes it once the jack state is known.
         .speaker_amp = false,
@@ -102,8 +102,13 @@ pub fn readHeadphonePlugged() ?bool {
     const fd: i32 = @intCast(rc);
     defer _ = linux.close(fd);
     const bits = evdev.switchBits(fd) orelse return null;
-    // SW_HEADPHONE_INSERT is bit 2.
-    return bits[0] & (1 << 2) != 0;
+    return pluggedFromSwitches(bits);
+}
+
+/// Decodes the jack state from the evdev switch bitmap.
+pub fn pluggedFromSwitches(bits: [8]u8) bool {
+    // SW_HEADPHONE_INSERT is bit 2. The device tree inverts the detect pin, so the switch clears on insertion.
+    return bits[0] & (1 << 2) == 0;
 }
 
 /// Keeps XU Mini M brightness apart from other devices' on a shared card.

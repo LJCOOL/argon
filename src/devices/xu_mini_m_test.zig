@@ -32,6 +32,11 @@ test "profile id matches device_profiles" {
     try std.testing.expectEqualStrings(device_profiles.profileFor(.xu_mini_m).id, xu.profile_id);
 }
 
+test "the jack switch reads set when nothing is plugged in" {
+    try std.testing.expect(!xu.pluggedFromSwitches(.{ 1 << 2, 0, 0, 0, 0, 0, 0, 0 }));
+    try std.testing.expect(xu.pluggedFromSwitches(@splat(0)));
+}
+
 test "key codes unique" {
     const c = xu.config;
     const codes = [_]u16{
