@@ -261,12 +261,18 @@ pub fn Display(comptime o: PanelOrientation) type {
             _ = self.layout.present(view, Writer{ .display = self, .logical = logical[0..self.pixels()] });
         }
 
+        /// Makes later presents rewrite the shown page without panning.
+        /// A pan blocks for about three refreshes on the Brick, too slow for a short animation.
+        pub fn writeInPlace(self: *Self) void {
+            self.layout.in_place = true;
+        }
+
         /// Presents like `present`, first taking the shown page from a co-owner (a GPU presenter
         /// panning the same framebuffer) and then reporting the page now shown back to it.
         pub fn presentShared(self: *Self, logical: []const u32, shown: *u1) Error!void {
             self.layout.displayed = shown.*;
             try self.present(logical);
-            shown.* = self.layout.displayed;
+            shown.* = @intCast(self.layout.displayed);
         }
 
         /// Gives how many whole pages the mapping holds.
@@ -348,10 +354,10 @@ pub fn Display(comptime o: PanelOrientation) type {
             rotate.copyBack(o, self.layout.page(view, self.layout.displayed), view.line_length / 4, out, self.width, self.height);
         }
 
-        /// Clears the shown page to black.
+        /// Clears the shown page to opaque black; zero alpha would show the Brick's layers underneath.
         pub fn presentBlack(self: *Self) Error!void {
             const view = self.seam() orelse return error.WriteFailed;
-            @memset(self.layout.page(view, self.layout.displayed), 0);
+            @memset(self.layout.page(view, self.layout.displayed), 0xff000000);
             pages.barrier();
         }
 

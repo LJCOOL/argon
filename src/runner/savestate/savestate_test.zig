@@ -150,7 +150,7 @@ test "new save writes the unmodified native core-frame record" {
         .pixels = &frame_pixels,
     };
 
-    const save_result = saveNewStateFromCore(&fns, std.testing.allocator, slot_dir, frame);
+    const save_result = saveNewStateFromCore(&fns, std.testing.allocator, slot_dir, frame, null);
     switch (save_result) {
         .saved => |id| try std.testing.expectEqual(@as(StateId, 1), id),
         .failed, .saved_without_preview => return error.TestUnexpectedResult,
@@ -207,15 +207,15 @@ test "loading a saved state makes the displaced state restorable" {
         .retro_get_memory_size = undefined,
     };
 
-    try std.testing.expect(loadWithRestore(&fns, std.testing.allocator, saved, dir, null));
+    try std.testing.expect(loadWithRestore(&fns, std.testing.allocator, saved, dir, null, null));
     try std.testing.expectEqualStrings("NEW!", &Fake.state);
     var restore_buf: [std.fs.max_path_bytes + 1]u8 = undefined;
     const restore = restoreStatePath(&restore_buf, dir) orelse return error.PathTooLong;
     try std.testing.expect(load(&fns, std.testing.allocator, restore));
     try std.testing.expectEqualStrings("OLD!", &Fake.state);
-    try std.testing.expect(loadWithRestore(&fns, std.testing.allocator, saved, dir, null));
+    try std.testing.expect(loadWithRestore(&fns, std.testing.allocator, saved, dir, null, null));
     try std.testing.expectEqualStrings("NEW!", &Fake.state);
-    try std.testing.expect(loadWithRestore(&fns, std.testing.allocator, restore, dir, null));
+    try std.testing.expect(loadWithRestore(&fns, std.testing.allocator, restore, dir, null, null));
     try std.testing.expectEqualStrings("OLD!", &Fake.state);
     try std.testing.expect(load(&fns, std.testing.allocator, restore));
     try std.testing.expectEqualStrings("NEW!", &Fake.state);
@@ -339,7 +339,7 @@ test "savestate: preview sized for 1024x768 loads under 752x560 cap" {
         defer std.testing.allocator.free(pixels);
         @memset(pixels, 0x5a);
         const frame = core_frame.FrameView{ .width = size[0], .height = size[1], .format = .rgb565, .pixels = pixels };
-        switch (saveNewStateFromCore(&fns, std.testing.allocator, slot_dir, frame)) {
+        switch (saveNewStateFromCore(&fns, std.testing.allocator, slot_dir, frame, null)) {
             .saved => {},
             .failed, .saved_without_preview => return error.TestUnexpectedResult,
         }
@@ -350,4 +350,264 @@ test "savestate: preview sized for 1024x768 loads under 752x560 cap" {
         try std.testing.expectEqual(size[0], record.frame.width);
         try std.testing.expectEqual(size[1], record.frame.height);
     }
+}
+
+/// Temp slot directory plus a four-byte fake core whose live state can be swapped.
+const SidecarFixture = struct {
+    tmp: std.testing.TmpDir,
+    root: [std.fs.max_path_bytes + 1]u8 = undefined,
+    root_len: usize = 0,
+
+    var state: [4]u8 = .{ 'L', 'I', 'V', 'E' };
+
+    fn size() usize {
+        return state.len;
+    }
+
+    fn save(data: [*]u8, len: usize) bool {
+        if (len != state.len) return false;
+        @memcpy(data[0..len], &state);
+        return true;
+    }
+
+    fn loadState(data: [*]const u8, len: usize) bool {
+        if (len != state.len) return false;
+        @memcpy(&state, data[0..len]);
+        return true;
+    }
+
+    const fns = libretro.CoreFns{
+        .retro_serialize_size = size,
+        .retro_serialize = save,
+        .retro_unserialize = loadState,
+        .retro_get_memory_data = undefined,
+        .retro_get_memory_size = undefined,
+    };
+
+    fn init(f: *SidecarFixture) !void {
+        state = .{ 'L', 'I', 'V', 'E' };
+        f.* = .{ .tmp = std.testing.tmpDir(.{}) };
+        var buf: [std.fs.max_path_bytes]u8 = undefined;
+        const len = try f.tmp.dir.realPath(std.testing.io, &buf);
+        f.root_len = (try std.fmt.bufPrintZ(&f.root, "{s}", .{buf[0..len]})).len;
+    }
+
+    fn dir(f: *SidecarFixture) [:0]const u8 {
+        return f.root[0..f.root_len :0];
+    }
+
+    fn read(f: *SidecarFixture, sub_path: []const u8) ?[]u8 {
+        return f.tmp.dir.readFileAlloc(std.testing.io, sub_path, std.testing.allocator, .limited(4096)) catch null;
+    }
+
+    fn exists(f: *SidecarFixture, sub_path: []const u8) bool {
+        const bytes = f.read(sub_path) orelse return false;
+        std.testing.allocator.free(bytes);
+        return true;
+    }
+
+    fn expectFile(f: *SidecarFixture, sub_path: []const u8, expected: []const u8) !void {
+        const bytes = f.read(sub_path) orelse return error.TestExpectedFile;
+        defer std.testing.allocator.free(bytes);
+        try std.testing.expectEqualStrings(expected, bytes);
+    }
+};
+
+const state1 = "state_00000000000000000001.state";
+const sidecar1 = "state_00000000000000000001.cheats";
+
+test "save writes sidecar beside new state" {
+    if (builtin.os.tag != .linux) return error.SkipZigTest;
+    var f: SidecarFixture = undefined;
+    try f.init();
+    defer f.tmp.cleanup();
+
+    try std.testing.expect(saveNewStateFromCore(&SidecarFixture.fns, std.testing.allocator, f.dir(), null, "A\n") != .failed);
+    try f.expectFile(sidecar1, "A\n");
+    try std.testing.expect(f.exists(state1));
+}
+
+test "save writes an empty sidecar for an empty set" {
+    if (builtin.os.tag != .linux) return error.SkipZigTest;
+    var f: SidecarFixture = undefined;
+    try f.init();
+    defer f.tmp.cleanup();
+
+    try std.testing.expect(saveNewStateFromCore(&SidecarFixture.fns, std.testing.allocator, f.dir(), null, "") != .failed);
+    try f.expectFile(sidecar1, "");
+}
+
+test "save replaces a leftover sidecar for the new id" {
+    if (builtin.os.tag != .linux) return error.SkipZigTest;
+    var f: SidecarFixture = undefined;
+    try f.init();
+    defer f.tmp.cleanup();
+    try f.tmp.dir.writeFile(std.testing.io, .{ .sub_path = sidecar1, .data = "STALE\n" });
+
+    try std.testing.expect(saveNewStateFromCore(&SidecarFixture.fns, std.testing.allocator, f.dir(), null, null) != .failed);
+    try std.testing.expect(!f.exists(sidecar1));
+}
+
+test "sidecar failure aborts save" {
+    if (builtin.os.tag != .linux) return error.SkipZigTest;
+    var f: SidecarFixture = undefined;
+    try f.init();
+    defer f.tmp.cleanup();
+    try f.tmp.dir.createDirPath(std.testing.io, sidecar1);
+
+    try std.testing.expect(saveNewStateFromCore(&SidecarFixture.fns, std.testing.allocator, f.dir(), null, "A\n") == .failed);
+    try std.testing.expect(!f.exists(state1));
+    try std.testing.expect(!f.exists(state1 ++ ".tmp"));
+}
+
+test "null sidecar leaves no file" {
+    if (builtin.os.tag != .linux) return error.SkipZigTest;
+    var f: SidecarFixture = undefined;
+    try f.init();
+    defer f.tmp.cleanup();
+
+    try std.testing.expect(saveNewStateFromCore(&SidecarFixture.fns, std.testing.allocator, f.dir(), null, null) != .failed);
+    try std.testing.expect(f.exists(state1));
+    try std.testing.expect(!f.exists(sidecar1));
+}
+
+test "delete removes sidecar" {
+    if (builtin.os.tag != .linux) return error.SkipZigTest;
+    var f: SidecarFixture = undefined;
+    try f.init();
+    defer f.tmp.cleanup();
+
+    try std.testing.expect(saveNewStateFromCore(&SidecarFixture.fns, std.testing.allocator, f.dir(), null, "A\n") != .failed);
+    subject.deleteSavedState(f.dir(), 1);
+    try std.testing.expect(!f.exists(state1));
+    try std.testing.expect(!f.exists(sidecar1));
+}
+
+test "load writes previous set to restore sidecar" {
+    if (builtin.os.tag != .linux) return error.SkipZigTest;
+    var f: SidecarFixture = undefined;
+    try f.init();
+    defer f.tmp.cleanup();
+    try f.tmp.dir.writeFile(std.testing.io, .{ .sub_path = "saved.state", .data = "NEW!" });
+    try f.tmp.dir.writeFile(std.testing.io, .{ .sub_path = "saved.cheats", .data = "A\n" });
+    var path_buf: [std.fs.max_path_bytes + 16]u8 = undefined;
+    const saved = try std.fmt.bufPrintZ(&path_buf, "{s}/saved.state", .{f.dir()});
+
+    try std.testing.expect(loadWithRestore(&SidecarFixture.fns, std.testing.allocator, saved, f.dir(), null, "B\n"));
+    try std.testing.expectEqualStrings("NEW!", &SidecarFixture.state);
+    try f.expectFile("restore.state", "ARGNSPS1" ++ [_]u8{ 4, 0, 0, 0, 0, 0, 0, 0, 1 } ++ "LIVE");
+    try f.expectFile("restore.cheats", "B\n");
+    try f.expectFile("saved.cheats", "A\n");
+
+    // Cheats unavailable: no set to keep, so the old restore sidecar must not survive.
+    try std.testing.expect(loadWithRestore(&SidecarFixture.fns, std.testing.allocator, saved, f.dir(), null, null));
+    try std.testing.expect(!f.exists("restore.cheats"));
+}
+
+test "load sidecar failure keeps the live state and restore" {
+    if (builtin.os.tag != .linux) return error.SkipZigTest;
+    var f: SidecarFixture = undefined;
+    try f.init();
+    defer f.tmp.cleanup();
+    try f.tmp.dir.writeFile(std.testing.io, .{ .sub_path = "saved.state", .data = "NEW!" });
+    try f.tmp.dir.writeFile(std.testing.io, .{ .sub_path = "restore.state", .data = "OLD!" });
+    try f.tmp.dir.createDirPath(std.testing.io, "restore.cheats");
+    var path_buf: [std.fs.max_path_bytes + 16]u8 = undefined;
+    const saved = try std.fmt.bufPrintZ(&path_buf, "{s}/saved.state", .{f.dir()});
+
+    try std.testing.expect(!loadWithRestore(&SidecarFixture.fns, std.testing.allocator, saved, f.dir(), null, "B\n"));
+    try std.testing.expectEqualStrings("LIVE", &SidecarFixture.state);
+    try f.expectFile("restore.state", "OLD!");
+    try std.testing.expect(!f.exists("restore.state.pending"));
+}
+
+test "copy to restore copies or clears sidecar" {
+    if (builtin.os.tag != .linux) return error.SkipZigTest;
+    var f: SidecarFixture = undefined;
+    try f.init();
+    defer f.tmp.cleanup();
+    try f.tmp.dir.writeFile(std.testing.io, .{ .sub_path = "game.state", .data = "AUTO" });
+    try f.tmp.dir.writeFile(std.testing.io, .{ .sub_path = "game.cheats", .data = "" });
+    var auto_buf: [std.fs.max_path_bytes + 16]u8 = undefined;
+    const auto = try std.fmt.bufPrintZ(&auto_buf, "{s}/game.state", .{f.dir()});
+    var ss_buf: [std.fs.max_path_bytes + 16]u8 = undefined;
+    const ss = try std.fmt.bufPrintZ(&ss_buf, "{s}/game.png", .{f.dir()});
+    var slot_buf: [std.fs.max_path_bytes + 16]u8 = undefined;
+    const slot = try std.fmt.bufPrintZ(&slot_buf, "{s}/slot", .{f.dir()});
+
+    try std.testing.expect(subject.copyToRestoreSlot(std.testing.allocator, auto, ss, slot));
+    try f.expectFile("slot/restore.state", "AUTO");
+    try f.expectFile("slot/restore.cheats", "");
+
+    try f.tmp.dir.writeFile(std.testing.io, .{ .sub_path = "game.cheats", .data = "A\n" });
+    try std.testing.expect(subject.copyToRestoreSlot(std.testing.allocator, auto, ss, slot));
+    try f.expectFile("slot/restore.cheats", "A\n");
+
+    try f.tmp.dir.deleteFile(std.testing.io, "game.cheats");
+    try std.testing.expect(subject.copyToRestoreSlot(std.testing.allocator, auto, ss, slot));
+    try f.expectFile("slot/restore.state", "AUTO");
+    try std.testing.expect(!f.exists("slot/restore.cheats"));
+}
+
+test "writeRestoreSlot writes state and sidecar" {
+    if (builtin.os.tag != .linux) return error.SkipZigTest;
+    var f: SidecarFixture = undefined;
+    try f.init();
+    defer f.tmp.cleanup();
+    var slot_buf: [std.fs.max_path_bytes + 16]u8 = undefined;
+    const slot = try std.fmt.bufPrintZ(&slot_buf, "{s}/slot", .{f.dir()});
+    const frame_pixels = [_]u8{ 0x34, 0x12, 0xcd, 0xab };
+    const frame = core_frame.FrameView{ .width = 2, .height = 1, .format = .rgb565, .pixels = &frame_pixels };
+
+    try std.testing.expect(subject.writeRestoreSlot(&SidecarFixture.fns, std.testing.allocator, slot, frame, "A\n"));
+    try f.expectFile("slot/restore.cheats", "A\n");
+    var restore_buf: [std.fs.max_path_bytes + 32]u8 = undefined;
+    const restore = restoreStatePath(&restore_buf, slot) orelse return error.PathTooLong;
+    SidecarFixture.state = .{ 'X', 'X', 'X', 'X' };
+    try std.testing.expect(load(&SidecarFixture.fns, std.testing.allocator, restore));
+    try std.testing.expectEqualStrings("LIVE", &SidecarFixture.state);
+    try std.testing.expect(f.exists("slot/restore.screenshot.raw"));
+    try std.testing.expect(!f.exists("slot/restore.state.pending"));
+
+    try std.testing.expect(subject.writeRestoreSlot(&SidecarFixture.fns, std.testing.allocator, slot, null, null));
+    try std.testing.expect(!f.exists("slot/restore.cheats"));
+    try std.testing.expect(!f.exists("slot/restore.screenshot.raw"));
+}
+
+test "writeRestoreSlot sidecar failure keeps the old restore" {
+    if (builtin.os.tag != .linux) return error.SkipZigTest;
+    var f: SidecarFixture = undefined;
+    try f.init();
+    defer f.tmp.cleanup();
+    try f.tmp.dir.createDirPath(std.testing.io, "slot/restore.cheats");
+    try f.tmp.dir.writeFile(std.testing.io, .{ .sub_path = "slot/restore.state", .data = "OLD!" });
+    var slot_buf: [std.fs.max_path_bytes + 16]u8 = undefined;
+    const slot = try std.fmt.bufPrintZ(&slot_buf, "{s}/slot", .{f.dir()});
+
+    try std.testing.expect(!subject.writeRestoreSlot(&SidecarFixture.fns, std.testing.allocator, slot, null, "A\n"));
+    try f.expectFile("slot/restore.state", "OLD!");
+    try std.testing.expect(!f.exists("slot/restore.state.pending"));
+}
+
+test "saveWithSidecar writes the auto state and its sidecar" {
+    if (builtin.os.tag != .linux) return error.SkipZigTest;
+    var f: SidecarFixture = undefined;
+    try f.init();
+    defer f.tmp.cleanup();
+    var auto_buf: [std.fs.max_path_bytes + 16]u8 = undefined;
+    const auto = try std.fmt.bufPrintZ(&auto_buf, "{s}/game.auto", .{f.dir()});
+
+    try std.testing.expect(subject.saveWithSidecar(&SidecarFixture.fns, std.testing.allocator, auto, "A\n"));
+    try f.expectFile("game.auto.cheats", "A\n");
+    try std.testing.expect(load(&SidecarFixture.fns, std.testing.allocator, auto));
+
+    try std.testing.expect(subject.saveWithSidecar(&SidecarFixture.fns, std.testing.allocator, auto, null));
+    try std.testing.expect(!f.exists("game.auto.cheats"));
+    try std.testing.expect(!f.exists("game.auto.pending"));
+}
+
+test "sidecar path maps state suffix" {
+    var buf: [64]u8 = undefined;
+    try std.testing.expectEqualStrings("/s/restore.cheats", subject.sidecarPath(&buf, "/s/restore.state").?);
+    try std.testing.expectEqualStrings("/s/game.auto.cheats", subject.sidecarPath(&buf, "/s/game.auto").?);
 }

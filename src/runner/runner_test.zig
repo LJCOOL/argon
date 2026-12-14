@@ -91,3 +91,30 @@ test "frame skipping never starts while recording" {
     try std.testing.expect(!startsSkip(20, 16, true, false));
     try std.testing.expect(!startsSkip(10, 16, false, false));
 }
+
+const FakeCheats = struct {
+    startup: u32 = 0,
+    adopted: ?[]const u8 = null,
+
+    pub fn applyStartup(self: *FakeCheats) void {
+        self.startup += 1;
+    }
+
+    pub fn adoptFromSidecar(self: *FakeCheats, state_path: [:0]const u8) void {
+        self.adopted = state_path;
+    }
+};
+
+test "cheats adopt the autoloaded state's sidecar" {
+    var fake: FakeCheats = .{};
+    subject.TestAccess.startCheats(FakeCheats, &fake, true, "/saves/auto.state");
+    try std.testing.expectEqualStrings("/saves/auto.state", fake.adopted.?);
+    try std.testing.expectEqual(@as(u32, 0), fake.startup);
+}
+
+test "cheats apply the persisted set without an autoload" {
+    var fake: FakeCheats = .{};
+    subject.TestAccess.startCheats(FakeCheats, &fake, false, "/saves/auto.state");
+    try std.testing.expectEqual(@as(?[]const u8, null), fake.adopted);
+    try std.testing.expectEqual(@as(u32, 1), fake.startup);
+}

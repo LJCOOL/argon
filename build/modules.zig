@@ -535,6 +535,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     runner_input_mod.addImport("libretro", libretro_mod);
     runner_input_mod.addImport("vol_brt", vol_brt_mod);
     runner_input_mod.addImport("dev_screenshot", dev_screenshot_mod);
+    runner_input_mod.addImport("input_map", input_map_mod);
     runner_mod.addImport("runner_ff", runner_ff_mod);
     runner_mod.addImport("runner_input", runner_input_mod);
     runner_mod.addImport("runner_shutdown_lifecycle", runner_shutdown_lifecycle_mod);

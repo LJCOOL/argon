@@ -166,8 +166,57 @@ test "single buffer never pans" {
         try std.testing.expectEqual(@as(u32, 0), fake.pans);
         try expectRotated(o, &fake, 0, src);
         try d.presentBlack();
-        for (fake.page(0)) |v| try std.testing.expectEqual(@as(u32, 0), v);
+        for (fake.page(0)) |v| try std.testing.expectEqual(@as(u32, 0xff000000), v);
     }
+}
+
+test "in-place presents rewrite the shown page without panning" {
+    const allocator = std.testing.allocator;
+    for ([_]u32{ 0, 1 }) |shown| {
+        var fake = try FakeFb.create(allocator, .upright, 2);
+        defer fake.destroy(allocator);
+        fake.var_info.yoffset = shown * fake.var_info.yres;
+        var d = try display.Display(.upright).openFb(fake.fb(), null);
+        defer d.close();
+        d.writeInPlace();
+        const src = try pattern(allocator, 11);
+        defer allocator.free(src);
+        try d.present(src);
+        try d.present(src);
+        try std.testing.expectEqual(@as(u32, 0), fake.pans);
+        try expectRotated(.upright, &fake, shown, src);
+    }
+}
+
+test "a third shown page is read back, rewritten in place, and flipped away from" {
+    const allocator = std.testing.allocator;
+    var fake = try FakeFb.create(allocator, .upright, 3);
+    defer fake.destroy(allocator);
+    fake.var_info.yoffset = 2 * fake.var_info.yres;
+    const shown = try pattern(allocator, 12);
+    defer allocator.free(shown);
+    @memcpy(fake.mapped[2 * fake.page_bytes ..], std.mem.sliceAsBytes(shown));
+    var d = try display.Display(.upright).openFb(fake.fb(), null);
+    defer d.close();
+    const back = try allocator.alloc(u32, W * H);
+    defer allocator.free(back);
+    try d.readShown(back);
+    try std.testing.expectEqualSlices(u32, shown, back);
+
+    const src = try pattern(allocator, 13);
+    defer allocator.free(src);
+    try d.present(src);
+    try std.testing.expectEqual(@as(u32, 0), fake.var_info.yoffset);
+    try expectRotated(.upright, &fake, 0, src);
+
+    fake.var_info.yoffset = 2 * fake.var_info.yres;
+    var in_place = try display.Display(.upright).openFb(fake.fb(), null);
+    defer in_place.close();
+    in_place.writeInPlace();
+    fake.pans = 0;
+    try in_place.present(src);
+    try std.testing.expectEqual(@as(u32, 0), fake.pans);
+    try expectRotated(.upright, &fake, 2, src);
 }
 
 test "short frame is FrameSize and writes nothing" {

@@ -9,10 +9,12 @@ const device = @import("device");
 const core_frame = @import("core_frame");
 const input = @import("runner_input");
 const savestate = @import("savestate.zig");
+const cheats = @import("../cheats/root.zig");
 const video = @import("../video/root.zig");
 const atlas = @import("atlas");
 const footer = @import("footer");
 const widgets = @import("widgets");
+const ui = @import("ui");
 const theme_mod = @import("theme");
 const UiLayout = @import("ui_layout");
 const osd = @import("osd");
@@ -104,6 +106,20 @@ pub const Menu = struct {
     transition: Transition = .entry,
     /// Gives the transition start in monotonic nanoseconds.
     transition_started_ns: u64,
+    /// Flags each entry whose cheat sidecar lists at least one cheat; parallel to `entries`.
+    has_cheats: []bool = &.{},
+    /// Borrows the game's cheat session so states keep and restore their cheat sets.
+    cheats: ?*cheats.Session = null,
+    /// Records the clock of the last presented frame; null until the first `markRendered`.
+    rendered_now_ns: ?u64 = null,
+    /// Records the preview cache state the last presented frame drew from.
+    rendered_cache_sig: u64 = 0,
+    /// Records the pending frame the last presented frame drew from.
+    rendered_pending_sig: u64 = 0,
+    /// Records whether the last presented frame showed the outcome message.
+    rendered_message_visible: bool = false,
+    /// Flags an input event handled since the last presented frame.
+    event_dirty: bool = false,
 
     /// Opens the modal menu, reads committed history, and prepares nearby previews.
     pub fn open(
@@ -120,11 +136,14 @@ pub const Menu = struct {
         const entries = try buildEntries(allocator, saved_states.restore_exists, true, saved_states.ids);
         errdefer allocator.free(entries);
         const pending = firstNonRestoreIndex(saved_states.restore_exists);
+        const flags = try cheatFlags(allocator, slot_dir, entries);
+        errdefer allocator.free(flags);
 
         var menu: Menu = .{
             .slot_dir = owned_dir,
             .io = io,
             .entries = entries,
+            .has_cheats = flags,
             .has_restore = saved_states.restore_exists,
             .pending_index = pending,
             .pending_frame = pending_frame,
@@ -256,6 +275,7 @@ pub const Menu = struct {
         fns: *const savestate.CoreFns,
         allocator: std.mem.Allocator,
     ) Action {
+        self.event_dirty = true;
         if (self.transition == .closing or self.transition == .loading) return .stay;
         const selected_pending = self.entries[self.selected] == .pending;
         const selected_event: input.SaveStateMenuEvent = if (selected_pending and event == .load) .save else event;
@@ -275,7 +295,9 @@ pub const Menu = struct {
             .save => {
                 if (!selected_pending) return .stay;
                 if (self.pending_index == null) return .stay;
-                return self.finishSave(allocator, savestate.saveNewStateFromCore(fns, allocator, self.slot_dir, self.pending_frame));
+                const sidecar = self.cheatSidecar(allocator);
+                defer if (sidecar) |bytes| allocator.free(bytes);
+                return self.finishSave(allocator, savestate.saveNewStateFromCore(fns, allocator, self.slot_dir, self.pending_frame, sidecar));
             },
             .load => {
                 const entry = self.entries[self.selected];
@@ -285,10 +307,16 @@ pub const Menu = struct {
                     self.setMessage("Load failed");
                     return .stay;
                 };
-                if (!savestate.loadWithRestore(fns, allocator, path, self.slot_dir, self.pending_frame)) {
+                const sidecar = self.cheatSidecar(allocator);
+                defer if (sidecar) |bytes| allocator.free(bytes);
+                // Read the target's set first: loading Restore rewrites restore.cheats with the live set.
+                const target_set = self.targetCheatSet(allocator, path);
+                defer if (target_set) |bytes| allocator.free(bytes);
+                if (!savestate.loadWithRestore(fns, allocator, path, self.slot_dir, self.pending_frame, sidecar)) {
                     self.setMessage("Load failed");
                     return .stay;
                 }
+                if (self.cheats) |session| session.adoptBytes(target_set);
                 self.transition = .loading;
                 self.transition_started_ns = monotonicNs();
                 return .loaded;
@@ -351,13 +379,82 @@ pub const Menu = struct {
 
         const entries = try buildEntries(allocator, self.has_restore, self.pending_index != null, saved_states.ids);
         errdefer allocator.free(entries);
+        const flags = try cheatFlags(allocator, self.slot_dir, entries);
+        errdefer allocator.free(flags);
 
         self.clearPreviewCards(allocator);
         allocator.free(self.entries);
+        allocator.free(self.has_cheats);
         self.entries = entries;
+        self.has_cheats = flags;
         self.selected = @min(self.selected, entries.len -| 1);
         self.selection_animation = null;
         self.refreshVisiblePreviews(allocator, self.io);
+    }
+
+    /// Reports whether drawing now would differ from the last presented frame.
+    pub fn needsFrame(self: *const Menu, now_ns: i64) bool {
+        const rendered = self.rendered_now_ns orelse return true;
+        if (self.event_dirty) return true;
+        if (self.cacheSignature() != self.rendered_cache_sig) return true;
+        if (self.pendingSignature() != self.rendered_pending_sig) return true;
+        if (self.messageVisibleAt(now_ns) != self.rendered_message_visible) return true;
+        if (!osd.get().animations_enabled) return false;
+        // The last drawn frame was mid-animation, so the settled frame is still owed.
+        if (self.transition != .none) {
+            if (rendered -| self.transition_started_ns < transition_duration_ns) return true;
+        }
+        if (self.selection_animation) |animation| {
+            if (rendered < animation.started_ns +| selection_animation_duration_ns) return true;
+        }
+        return false;
+    }
+
+    /// Decides whether this frame draws; `forced` covers overdraw sources outside the menu.
+    pub fn shouldRender(self: *const Menu, now_ns: i64, forced: bool) bool {
+        return forced or self.needsFrame(now_ns);
+    }
+
+    /// Marks the frame drawn only when it reached the screen, so a failed present retries.
+    pub fn finishFrame(self: *Menu, now_ns: i64, presented: bool) void {
+        if (presented) self.markRendered(now_ns) else self.event_dirty = true;
+    }
+
+    /// Records that the current state was drawn and presented at `now_ns`.
+    pub fn markRendered(self: *Menu, now_ns: i64) void {
+        self.rendered_now_ns = if (now_ns < 0) 0 else @intCast(now_ns);
+        self.rendered_cache_sig = self.cacheSignature();
+        self.rendered_pending_sig = self.pendingSignature();
+        self.rendered_message_visible = self.messageVisibleAt(now_ns);
+        self.event_dirty = false;
+    }
+
+    fn messageVisibleAt(self: *const Menu, now_ns: i64) bool {
+        const now: u64 = if (now_ns < 0) 0 else @intCast(now_ns);
+        return self.message != null and now <= self.message_expiry_ns;
+    }
+
+    fn cacheSignature(self: *const Menu) u64 {
+        var hasher = std.hash.Wyhash.init(0);
+        for (self.preview_cards) |card| {
+            const index: usize = if (card.entry_index) |i| i + 1 else 0;
+            const pixels_addr: usize = if (card.pixels) |p| @intFromPtr(p.ptr) else 0;
+            hasher.update(std.mem.asBytes(&index));
+            hasher.update(std.mem.asBytes(&pixels_addr));
+        }
+        return hasher.final();
+    }
+
+    fn pendingSignature(self: *const Menu) u64 {
+        const frame = self.pending_frame orelse return 0;
+        var hasher = std.hash.Wyhash.init(1);
+        const addr: usize = @intFromPtr(frame.pixels.ptr);
+        hasher.update(std.mem.asBytes(&addr));
+        hasher.update(std.mem.asBytes(&frame.pixels.len));
+        hasher.update(std.mem.asBytes(&frame.width));
+        hasher.update(std.mem.asBytes(&frame.height));
+        hasher.update(std.mem.asBytes(&frame.format));
+        return hasher.final();
     }
 
     /// Reports when a close or successful-load transition is complete.
@@ -373,6 +470,7 @@ pub const Menu = struct {
         self.clearPreviewCards(allocator);
         if (self.closing_preview) |preview| allocator.free(preview);
         allocator.free(self.entries);
+        allocator.free(self.has_cheats);
         allocator.free(self.slot_dir);
     }
 
@@ -442,6 +540,19 @@ pub const Menu = struct {
             }
         }
 
+        var pill_surface = z2d.Surface{ .image_surface_argb = .{
+            .buf = std.mem.bytesAsSlice(z2d.pixel.ARGB, std.mem.sliceAsBytes(pixels[0..required])),
+            .width = @intCast(width),
+            .height = @intCast(height),
+        } };
+        var pill_ctx = z2d.Context.init(self.io, allocator, &pill_surface);
+        defer pill_ctx.deinit();
+        const pill_atlas = switch (self.ui_layout.scale) {
+            1 => &atlas.bold_15,
+            2 => &atlas.bold_18,
+            else => &atlas.bold_30,
+        };
+
         for (draw_order[0..draw_count]) |entry_index| {
             const card_position = @as(f32, @floatFromInt(entry_index)) - selection_position;
             const geometry = selectionCardGeometry(layout, width, card_position);
@@ -466,6 +577,7 @@ pub const Menu = struct {
                     shown.width,
                     shown.height,
                 );
+                if (self.entryHasCheats(entry_index)) drawCheatsPill(&pill_ctx, pill_atlas, pixels, width, card_x + @as(i32, @intCast(shown.x + shown.width)), card_y + @as(i32, @intCast(shown.y)), self.ui_layout, theme);
             } else {
                 const unavailable: []const u8 = switch (self.entries[entry_index]) {
                     .restore => "NO PREVIEW",
@@ -476,6 +588,7 @@ pub const Menu = struct {
                 if (geometry.x >= 0.0 and card_right <= @as(f32, @floatFromInt(width))) {
                     drawCenteredTextWithAtlas(body_atlas, pixels, width, unavailable, theme.foreground, @intCast(card_x), @intCast(card_y + @as(i32, @intCast(card_height / 2)) - @as(i32, @intFromFloat(10.0 * scale))), card_width);
                 }
+                if (self.entryHasCheats(entry_index)) drawCheatsPill(&pill_ctx, pill_atlas, pixels, width, card_x + @as(i32, @intCast(card_width)), card_y, self.ui_layout, theme);
             }
         }
 
@@ -547,12 +660,31 @@ pub const Menu = struct {
         }
     }
 
+    fn entryHasCheats(self: *const Menu, index: usize) bool {
+        return index < self.has_cheats.len and self.has_cheats[index];
+    }
+
     fn statePath(self: *const Menu, buf: []u8, entry: Entry) ?[:0]const u8 {
         return switch (entry) {
             .restore => savestate.restoreStatePath(buf, self.slot_dir),
             .pending => null,
             .saved => |id| savestate.savedStatePath(buf, self.slot_dir, id),
         };
+    }
+
+    /// Encodes the live cheat set for a sidecar; null when cheats are unavailable.
+    fn cheatSidecar(self: *const Menu, allocator: std.mem.Allocator) ?[]u8 {
+        const session = self.cheats orelse return null;
+        return session.sidecarBytes(allocator);
+    }
+
+    /// Reads the cheat sidecar beside `state_path`; null when absent or cheats are unavailable.
+    fn targetCheatSet(self: *const Menu, allocator: std.mem.Allocator, state_path: [:0]const u8) ?[]u8 {
+        const session = self.cheats orelse return null;
+        if (!session.available()) return null;
+        var buf: [1056]u8 = undefined;
+        const sidecar_path = cheats.cheat_set.sidecarPath(&buf, state_path) orelse return null;
+        return cheats.cheat_set.readFile(allocator, sidecar_path);
     }
 
     fn setMessage(self: *Menu, message: []const u8) void {
@@ -803,6 +935,59 @@ fn buildEntries(
     return entries;
 }
 
+/// Reads each entry's cheat sidecar; Pending has none. Caller owns the slice.
+fn cheatFlags(allocator: std.mem.Allocator, slot_dir: []const u8, entries: []const Entry) ![]bool {
+    const flags = try allocator.alloc(bool, entries.len);
+    for (entries, flags) |entry, *flag| {
+        var state_buf: [1024]u8 = undefined;
+        var side_buf: [1056]u8 = undefined;
+        const state_path = switch (entry) {
+            .restore => savestate.restoreStatePath(&state_buf, slot_dir),
+            .pending => null,
+            .saved => |id| savestate.savedStatePath(&state_buf, slot_dir, id),
+        } orelse {
+            flag.* = false;
+            continue;
+        };
+        const side = cheats.cheat_set.sidecarPath(&side_buf, state_path) orelse {
+            flag.* = false;
+            continue;
+        };
+        flag.* = cheats.cheat_set.sidecarHasCheats(side);
+    }
+    return flags;
+}
+
+/// Draws the theme-accent CHEATS pill with its right edge inset from `right` and its top inset from `top`.
+fn drawCheatsPill(ctx: *z2d.Context, font: *const atlas.Atlas, pixels: []u32, width: u32, right: i32, top: i32, ui_layout: UiLayout, theme: Menu.Theme) void {
+    const fill = theme.accent | 0xff00_0000;
+    const text = ui.accentTextColour(fill, theme.background, theme.foreground);
+    const inset: f32 = @floatFromInt(ui_layout.px(6));
+    const pad_x: f32 = @floatFromInt(ui_layout.px(6));
+    const text_w = atlas.measureText(font, "CHEATS");
+    const pill_h: f32 = @floatFromInt(ui_layout.px(18));
+    const pill_w = text_w + pad_x * 2.0;
+    const x = @as(f32, @floatFromInt(right)) - inset - pill_w;
+    const y = @as(f32, @floatFromInt(top)) + inset;
+    if (x < 0.0 or y < 0.0) return;
+    widgets.drawCard(ctx, x, y, pill_w, pill_h, pill_h / 2.0, fill, 255) catch return; // best-effort: a failed pill must not drop the menu frame
+    atlas.drawText(font, pixels, width, "CHEATS", x + pad_x, y + inkCentredOffset(font, "CHEATS", pill_h), text);
+}
+
+/// Gives the text origin offset that centres the drawn glyph ink of `label` in a band `band_h` tall.
+fn inkCentredOffset(font: *const atlas.Atlas, label: []const u8, band_h: f32) f32 {
+    var top: f32 = std.math.floatMax(f32);
+    var bottom: f32 = -std.math.floatMax(f32);
+    for (label) |c| {
+        const glyph = atlas.getGlyph(font, c) orelse continue;
+        if (glyph.bitmap_h == 0) continue;
+        top = @min(top, -glyph.bearing_y);
+        bottom = @max(bottom, -glyph.bearing_y + @as(f32, @floatFromInt(glyph.bitmap_h)));
+    }
+    if (top > bottom) return (band_h - @as(f32, @floatFromInt(font.header.font_size))) / 2.0;
+    return @round((band_h - (bottom - top)) / 2.0 - top);
+}
+
 /// Gives the index of the first entry after Restore.
 fn firstNonRestoreIndex(has_restore: bool) usize {
     return @intFromBool(has_restore);
@@ -816,6 +1001,8 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
     pub const Entry = ModuleTestOwner.Entry;
     /// Supplies display-order entry construction for layout regression tests.
     pub const buildEntries = ModuleTestOwner.buildEntries;
+    /// Supplies the sidecar scan for entry cheat flags.
+    pub const cheatFlags = ModuleTestOwner.cheatFlags;
     /// Supplies the Pending index after an optional Restore entry.
     pub const firstNonRestoreIndex = ModuleTestOwner.firstNonRestoreIndex;
     /// Supplies timed selection changes for navigation regression tests.
@@ -864,4 +1051,6 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
     pub const selection_animation_duration_ns = ModuleTestOwner.selection_animation_duration_ns;
     /// Provides the original declaration for regression tests.
     pub const transition_duration_ns = ModuleTestOwner.transition_duration_ns;
+    /// Supplies the message setter for frame-skip regression tests.
+    pub const setMessage = Menu.setMessage;
 } else struct {};

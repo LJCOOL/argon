@@ -3,11 +3,15 @@
 const std = @import("std");
 const flip_gfx = @import("flip_gfx");
 
-test "OSD layer allocation fits native 1024x768 layout hints tile" {
+test "OSD layer allocation fits native 1024x768 layout cheats card" {
     const dimensions = flip_gfx.osdLayerDimensions(1024, 3);
     try std.testing.expectEqual(@as(u32, 4096), dimensions.stride_bytes);
-    try std.testing.expectEqual(@as(u32, 468), dimensions.height);
-    try std.testing.expectEqual(@as(u32, 4096 * 468), dimensions.bytes);
+    try std.testing.expectEqual(@as(u32, 666), dimensions.height);
+    try std.testing.expectEqual(@as(u32, 4096 * 666), dimensions.bytes);
+}
+
+test "OSD layer on the Flip is tall enough for the cheats card" {
+    try std.testing.expectEqual(@as(u32, 444), flip_gfx.osdLayerDimensions(752, 2).height);
 }
 
 const DeinitMmaTestState = struct {
@@ -31,7 +35,7 @@ test "MI_GFX staging stride is aligned and padded" {
 test "MI_GFX source pool has full-frame ARGB staging and layer capacity" {
     try std.testing.expectEqual(@as(?u32, 3008), flip_gfx.stagingArgb8888StrideBytes(752));
     try std.testing.expectEqual(@as(u32, 1_687_552), flip_gfx.stagingAllocationBytes());
-    try std.testing.expectEqual(@as(u32, 3008 * 312), flip_gfx.osdLayerStorageBytes());
+    try std.testing.expectEqual(@as(u32, 3008 * 444), flip_gfx.osdLayerStorageBytes());
     try std.testing.expectEqual(@as(u32, 752 * 560 * 4), flip_gfx.overlayLayerUsedBytes());
 }
 
@@ -405,4 +409,41 @@ test "plan failure description names stage op and rects" {
     } };
     const text = flip_gfx.describePlanFailure(&buffer, .flush, 3, op, -1);
     try std.testing.expectEqualStrings("video: plan flush failed op=3 blend src=overlay 640x560 dst=(56,0 640x560) rc=-1", text);
+}
+
+test "staging keeps a content key until something writes it" {
+    flip_gfx.forgetContent();
+    try std.testing.expect(!flip_gfx.stagingHolds(7));
+    flip_gfx.markStaging(7);
+    try std.testing.expect(flip_gfx.stagingHolds(7));
+    try std.testing.expect(!flip_gfx.stagingHolds(8));
+    try std.testing.expect(!flip_gfx.stagingHolds(0));
+    _ = flip_gfx.stagingPtr();
+    try std.testing.expect(!flip_gfx.stagingHolds(7));
+}
+
+test "a layer keeps a content key until its bytes are handed out" {
+    flip_gfx.forgetContent();
+    flip_gfx.markLayer(.osd, 3);
+    try std.testing.expect(flip_gfx.layerHolds(.osd, 3));
+    try std.testing.expect(!flip_gfx.layerHolds(.badge, 3));
+    _ = flip_gfx.layerBytes(.osd);
+    try std.testing.expect(!flip_gfx.layerHolds(.osd, 3));
+    flip_gfx.markLayer(.osd, 0);
+    try std.testing.expect(!flip_gfx.layerHolds(.osd, 0));
+}
+
+test "releasing MMA forgets every content key" {
+    flip_gfx.markStaging(5);
+    flip_gfx.markLayer(.osd, 5);
+    flip_gfx.deinitMma();
+    try std.testing.expect(!flip_gfx.stagingHolds(5));
+    try std.testing.expect(!flip_gfx.layerHolds(.osd, 5));
+}
+
+test "checking that a layer exists keeps its content key" {
+    flip_gfx.forgetContent();
+    flip_gfx.markLayer(.osd, 9);
+    _ = flip_gfx.layerAvailable(.osd);
+    try std.testing.expect(flip_gfx.layerHolds(.osd, 9));
 }

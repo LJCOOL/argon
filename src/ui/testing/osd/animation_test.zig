@@ -329,6 +329,7 @@ test "resetAnimState: from dismissing" {
 }
 
 test "activeOsdIsStrip: strip types true, others false" {
+    defer subject.releaseSettingsRetained();
     resetAnimState();
     subject.get().active_osd = .volume;
     try std.testing.expect(activeOsdIsStrip());
@@ -347,6 +348,7 @@ test "activeOsdIsStrip: strip types true, others false" {
 }
 
 test "disabled animations show and dismiss overlays immediately but preserve visibility deadlines" {
+    defer subject.releaseSettingsRetained();
     subject.get().animations_enabled = false;
     defer subject.resetState();
     resetAnimState();

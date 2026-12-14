@@ -63,6 +63,11 @@ pub fn Core(comptime Ops: type) type {
         /// The plan last committed in full, or null when the engine state is unknown. Worker-owned.
         last_plan: ?layer_plan.Plan = null,
         last_slot: Slot = 0,
+        /// Content keys for each slot's staging, OSD and badge buffers; zero means unknown.
+        /// Slots rotate, so a key lets a reused slot skip recopying pixels it already holds.
+        staging_keys: [frame_slots.slot_count]u32 = @splat(0),
+        osd_keys: [frame_slots.slot_count]u32 = @splat(0),
+        badge_keys: [frame_slots.slot_count]u32 = @splat(0),
 
         fn lock(self: *Self) void {
             if (self.io) |io| self.mutex.lockUncancelable(io);
@@ -82,6 +87,7 @@ pub fn Core(comptime Ops: type) type {
             self.begun = null;
             self.lcd_key = null;
             self.last_plan = null;
+            self.forgetContent();
             self.active = true;
             return true;
         }
@@ -201,20 +207,65 @@ pub fn Core(comptime Ops: type) type {
             self.slots.complete(frame.slot);
         }
 
-        /// Returns the overlay buffer, or the begun frame's OSD or badge buffer.
+        /// Returns the overlay buffer, or the begun frame's OSD or badge buffer, and forgets its key.
         pub fn layerBytes(self: *Self, layer: Layer) ?[]u8 {
             if (!self.active) return null;
             if (layer == .overlay) return self.session.bytes(.overlay, 0);
-            self.lock();
-            const begun = self.begun;
-            self.unlock();
-            const slot = begun orelse return null;
+            const slot = self.begunSlot() orelse return null;
+            self.layerKeys(layer)[slot] = 0;
             return self.session.bytes(if (layer == .osd) .osd else .badge, slot);
         }
 
-        /// Returns a frame's staging pixels.
+        fn begunSlot(self: *Self) ?Slot {
+            self.lock();
+            defer self.unlock();
+            return self.begun;
+        }
+
+        fn layerKeys(self: *Self, layer: Layer) *[frame_slots.slot_count]u32 {
+            return switch (layer) {
+                .osd => &self.osd_keys,
+                // The overlay is one shared buffer; its writers never use keys.
+                .badge, .overlay => &self.badge_keys,
+            };
+        }
+
+        /// Reports whether the begun frame's staging holds the content marked with nonzero `key`.
+        pub fn stagingHolds(self: *Self, key: u32) bool {
+            const slot = self.begunSlot() orelse return false;
+            return key != 0 and self.staging_keys[slot] == key;
+        }
+
+        /// Records that the begun frame's staging holds the content named by `key`.
+        pub fn markStaging(self: *Self, key: u32) void {
+            const slot = self.begunSlot() orelse return;
+            self.staging_keys[slot] = key;
+        }
+
+        /// Reports whether the begun frame's `layer` buffer holds the content marked with nonzero `key`.
+        pub fn layerHolds(self: *Self, layer: Layer, key: u32) bool {
+            if (layer == .overlay) return false;
+            const slot = self.begunSlot() orelse return false;
+            return key != 0 and self.layerKeys(layer)[slot] == key;
+        }
+
+        /// Records that the begun frame's `layer` buffer holds the content named by `key`.
+        pub fn markLayer(self: *Self, layer: Layer, key: u32) void {
+            if (layer == .overlay) return;
+            const slot = self.begunSlot() orelse return;
+            self.layerKeys(layer)[slot] = key;
+        }
+
+        fn forgetContent(self: *Self) void {
+            self.staging_keys = @splat(0);
+            self.osd_keys = @splat(0);
+            self.badge_keys = @splat(0);
+        }
+
+        /// Returns a frame's staging pixels and forgets its key.
         pub fn stagingPixels(self: *Self, frame: *const Frame) ?[]u32 {
             if (!self.active) return null;
+            self.staging_keys[frame.slot] = 0;
             const bytes: []align(4) u8 = @alignCast(self.session.bytes(.staging, frame.slot));
             return std.mem.bytesAsSlice(u32, bytes);
         }
@@ -304,7 +355,7 @@ pub fn setIo(io: std.Io) void {
 /// Computes OSD layer geometry from screen width and scale without allocating.
 pub fn osdLayerDimensions(width: u32, ui_scale: u8) struct { stride_bytes: u32, height: u32, bytes: u32 } {
     const stride_bytes = width * 4;
-    const height = @max(@as(u32, 312), @as(u32, ui_scale) * 156);
+    const height = @max(@as(u32, 444), @as(u32, ui_scale) * 222);
     return .{ .stride_bytes = stride_bytes, .height = height, .bytes = stride_bytes * height };
 }
 
@@ -339,6 +390,26 @@ pub fn stageFullFrame(frame: *Frame, pixels: []const u8) bool {
     if (pixels.len < bytes.len) return false;
     @memcpy(bytes, pixels[0..bytes.len]);
     return true;
+}
+
+/// Reports whether the frame being prepared has staging that holds `key`'s content.
+pub fn stagingHolds(key: u32) bool {
+    return state.stagingHolds(key);
+}
+
+/// Records that the frame being prepared has staging holding `key`'s content.
+pub fn markStaging(key: u32) void {
+    state.markStaging(key);
+}
+
+/// Reports whether the frame being prepared has a `layer` buffer holding `key`'s content.
+pub fn layerHolds(layer: Layer, key: u32) bool {
+    return state.layerHolds(layer, key);
+}
+
+/// Records that the frame being prepared has a `layer` buffer holding `key`'s content.
+pub fn markLayer(layer: Layer, key: u32) void {
+    state.markLayer(layer, key);
 }
 
 /// Holds the most recently submitted frame's staging against reuse.

@@ -634,6 +634,53 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     });
 
     _ = addTest(b, test_step, optimize, .{
+        .root = "src/runner/cheat_set_test_root.zig",
+        .imports = &.{
+            .{ .name = "libretro", .module = test_libretro_mod },
+            .{ .name = "log", .module = test_log_mod },
+            .{ .name = "device", .module = test_dev_mod },
+            .{ .name = "core_frame", .module = host_core_frame_mod },
+        },
+        .step = .{ "run-cheats_set_tests", "Test the enabled cheat set and its persistence" },
+        .run_name = "run cheats_set_tests",
+    });
+
+    _ = addTest(b, test_step, optimize, .{
+        .root = "src/runner/cheat_session_test_root.zig",
+        .imports = &.{
+            .{ .name = "libretro", .module = test_libretro_mod },
+            .{ .name = "log", .module = test_log_mod },
+            .{ .name = "device", .module = test_dev_mod },
+            .{ .name = "core_frame", .module = host_core_frame_mod },
+        },
+        .step = .{ "run-cheats_session_tests", "Test applying cheats through the core" },
+        .run_name = "run cheats_session_tests",
+    });
+
+    _ = addTest(b, test_step, optimize, .{
+        .root = "src/runner/cheats/cheat_menu_test.zig",
+        .imports = &.{},
+        .step = .{ "run-cheats_menu_tests", "Test the Cheats card navigation and reset" },
+        .run_name = "run cheats_menu_tests",
+    });
+
+    _ = addTest(b, test_step, optimize, .{
+        .root = "src/runner/cheats/cheat_backdrop_test.zig",
+        .imports = &.{.{ .name = "core_frame", .module = host_core_frame_mod }},
+        .step = .{ "run-cheats_backdrop_tests", "Test the Cheats card backdrop" },
+        .run_name = "run cheats_backdrop_tests",
+    });
+
+    _ = addTest(b, test_step, optimize, .{
+        .root = "src/runner/cheats/cht_test.zig",
+        .imports = &.{
+            .{ .name = "log", .module = test_log_mod },
+        },
+        .step = .{ "run-cheats_cht_tests", "Test the libretro cheat file parser" },
+        .run_name = "run cheats_cht_tests",
+    });
+
+    _ = addTest(b, test_step, optimize, .{
         .root = "src/runner/audio/audio_ctl_test.zig",
         .imports = &.{
             .{ .name = "backend", .module = test_backend_mod },
@@ -905,6 +952,9 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     });
 
     host_osd_mod.addImport("input_map", host_input_map_mod);
+    host_runner_input_mod.addImport("input_map", host_input_map_mod);
+    host_runner_input_stub_mod.addImport("input_map", host_input_map_mod);
+    argonrun_input_tests.compile.root_module.addImport("input_map", host_input_map_mod);
     osd_tests.compile.root_module.addImport("input_map", host_input_map_mod);
 
     const host_art_mod = hostModule(b, optimize, .{
@@ -1303,6 +1353,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     save_state_menu_tests.compile.root_module.addImport("footer", host_footer_mod);
     save_state_menu_tests.compile.root_module.addImport("widgets", host_widgets_mod);
     save_state_menu_tests.compile.root_module.addImport("theme", host_theme_mod);
+    save_state_menu_tests.compile.root_module.addImport("ui", host_ui_mod);
     const host_render_frame_mod = hostModule(b, optimize, .{
         .root = "src/launcher/rendering/render_frame.zig",
         .imports = &.{
@@ -1697,6 +1748,11 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     const charging_screen_suite = b.addTest(.{ .root_module = charging_screen_module });
     const run_charging_screen_suite = b.addRunArtifact(charging_screen_suite);
     test_step.dependOn(&run_charging_screen_suite.step);
+
+    _ = addTest(b, test_step, optimize, .{
+        .root = "src/ui/retained_card_test.zig",
+        .step = .{ "run-retained_card_tests", "Run the retained-piece card compositor tests" },
+    });
 
     _ = addTest(b, test_step, optimize, .{ .root = "src/ui/atlas_test.zig", .from = host_atlas_mod });
 

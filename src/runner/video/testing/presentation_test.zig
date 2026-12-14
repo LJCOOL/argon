@@ -2035,8 +2035,8 @@ test "recording a menu frame opens a 60 fps runner_menu segment and the core reo
     const ui = try std.testing.allocator.alloc(u32, device.config.screen_width * device.config.screen_height);
     defer std.testing.allocator.free(ui);
     @memset(ui, 0x00445566);
-    subject.presentUiFrame(ui);
-    subject.presentUiFrame(ui);
+    _ = subject.presentUiFrame(ui);
+    _ = subject.presentUiFrame(ui);
     videoRefreshCallback(&source, 1, 1, 4);
 
     try std.testing.expectEqual(@as(usize, 4), try f.frameCount());
@@ -2104,4 +2104,175 @@ test "fast-forward badge stays on a 640-wide screen and keeps its Flip and Brick
     try std.testing.expect(badgeX(640) + osd.FF_BADGE_W <= 640);
     try std.testing.expectEqual(@as(u32, 664), badgeX(752));
     try std.testing.expectEqual(@as(u32, 664), badgeX(1024));
+}
+
+/// The Cheats composite before the shared card present: copy the backdrop, then blend the
+/// premultiplied tile onto the centre, upright.
+fn oldCheatsComposite(canvas: []u32, backdrop: []const u32, tile: []const u32, tw: u32, th: u32) void {
+    @memcpy(canvas, backdrop);
+    const sw: usize = device.config.screen_width;
+    const sh: usize = device.config.screen_height;
+    if (tw > sw or th > sh) return;
+    const ox = (sw - tw) / 2;
+    const oy = (sh - th) / 2;
+    for (0..th) |y| for (0..tw) |x| {
+        const src = tile[y * tw + x];
+        const a = src >> 24;
+        if (a == 0) continue;
+        const lx = ox + x;
+        const ly = oy + y;
+        const index = ly * sw + lx;
+        canvas[index] = if (a == 255) src else blk: {
+            var out: u32 = 0xff000000;
+            inline for ([_]u5{ 0, 8, 16 }) |shift| {
+                const s = (src >> shift) & 0xff;
+                const d = (canvas[index] >> shift) & 0xff;
+                out |= @as(u32, @min(255, s + d * (255 - a) / 255)) << shift;
+            }
+            break :blk out;
+        };
+    };
+}
+
+fn fillCardFixture(backdrop: []u32, tile: []u32) void {
+    for (backdrop, 0..) |*p, i| p.* = 0xff000000 | @as(u32, @truncate(i *% 2654435761));
+    for (tile, 0..) |*p, i| {
+        const a: u32 = switch (i % 4) {
+            0 => 0,
+            1 => 255,
+            2 => 0x80,
+            else => @as(u32, @truncate(i % 251)),
+        };
+        // Premultiplied: every channel at most alpha.
+        const c: u32 = if (a == 0) 0 else @as(u32, @truncate(i)) % (a + 1);
+        p.* = (a << 24) | (c << 16) | ((a - c) << 8) | (c / 2);
+    }
+}
+
+fn centredCard(pixels: []const u32, tw: u32, th: u32) OsdTile {
+    return .{
+        .pixels = std.mem.bytesAsSlice(z2d.pixel.ARGB, std.mem.sliceAsBytes(pixels)),
+        .width = tw,
+        .height = th,
+        .logical_x = (device.config.screen_width - tw) / 2,
+        .logical_y = (device.config.screen_height - th) / 2,
+    };
+}
+
+test "card frame CPU fallback matches the old cheats composite" {
+    const allocator = std.testing.allocator;
+    const screen = @as(usize, device.config.screen_width) * device.config.screen_height;
+    const old_active = subject.TestAccess.presenter_active.*.load(.acquire);
+    const old_db_enabled = framebuffer.db_enabled;
+    defer {
+        subject.TestAccess.presenter_active.*.store(old_active, .release);
+        framebuffer.db_enabled = old_db_enabled;
+    }
+    subject.TestAccess.presenter_active.*.store(false, .release);
+    framebuffer.db_enabled = false;
+
+    const tw: u32 = 301;
+    const th: u32 = 207;
+    const backdrop = try allocator.alloc(u32, screen);
+    defer allocator.free(backdrop);
+    const tile = try allocator.alloc(u32, @as(usize, tw) * th);
+    defer allocator.free(tile);
+    const expected = try allocator.alloc(u32, screen);
+    defer allocator.free(expected);
+    fillCardFixture(backdrop, tile);
+
+    // Pages stay upright; the display turns them for the panel.
+    oldCheatsComposite(expected, backdrop, tile, tw, th);
+    subject.presentCardFrame(std.mem.sliceAsBytes(backdrop), 0, .{ .tile = centredCard(tile, tw, th), .premultiplied = tile });
+    const page = std.mem.bytesAsSlice(u32, framebuffer.pixel_bufs[0][0..]);
+    try std.testing.expectEqualSlices(u32, expected, page[0..screen]);
+}
+
+test "card frame falls back to the CPU without a presenter at any card height" {
+    const allocator = std.testing.allocator;
+    const screen = @as(usize, device.config.screen_width) * device.config.screen_height;
+    const old_active = subject.TestAccess.presenter_active.*.load(.acquire);
+    const old_db_enabled = framebuffer.db_enabled;
+    defer {
+        subject.TestAccess.presenter_active.*.store(old_active, .release);
+        framebuffer.db_enabled = old_db_enabled;
+    }
+    // The host presenter never begins a frame, so even a 469-row card (taller than Brick's layer) composes on the CPU.
+    subject.TestAccess.presenter_active.*.store(true, .release);
+    framebuffer.db_enabled = false;
+
+    const tw: u32 = 400;
+    const th: u32 = 469;
+    const backdrop = try allocator.alloc(u32, screen);
+    defer allocator.free(backdrop);
+    const tile = try allocator.alloc(u32, @as(usize, tw) * th);
+    defer allocator.free(tile);
+    const expected = try allocator.alloc(u32, screen);
+    defer allocator.free(expected);
+    fillCardFixture(backdrop, tile);
+    oldCheatsComposite(expected, backdrop, tile, tw, th);
+
+    subject.presentCardFrame(std.mem.sliceAsBytes(backdrop), 0, .{ .tile = centredCard(tile, tw, th), .premultiplied = tile });
+    const page = std.mem.bytesAsSlice(u32, framebuffer.pixel_bufs[0][0..]);
+    try std.testing.expectEqualSlices(u32, expected, page[0..screen]);
+}
+
+test "vector unpremultiply matches the per-pixel version for every alpha and channel" {
+    const allocator = std.testing.allocator;
+    // Every (alpha, channel <= alpha) pair, in each channel position, plus an odd tail.
+    const count: usize = 256 * 256 + 3;
+    const source = try allocator.alloc(u32, count);
+    defer allocator.free(source);
+    for (source, 0..) |*p, i| {
+        const a: u32 = @intCast((i / 256) % 256);
+        const c: u32 = @min(@as(u32, @intCast(i % 256)), a);
+        p.* = (a << 24) | (c << 16) | ((a - c) << 8) | (c / 2);
+    }
+    const expected = try allocator.alloc(u32, count);
+    defer allocator.free(expected);
+    const actual = try allocator.alloc(u32, count);
+    defer allocator.free(actual);
+    subject.TestAccess.unpremultiplyCardScalar(expected, source);
+    var len: usize = 0;
+    while (len < 12) : (len += 1) {
+        subject.TestAccess.unpremultiplyCard(actual[0..len], source[0..len]);
+        try std.testing.expectEqualSlices(u32, expected[0..len], actual[0..len]);
+    }
+    subject.TestAccess.unpremultiplyCard(actual, source);
+    try std.testing.expectEqualSlices(u32, expected, actual);
+
+    // Mixed alphas within each group of eight take the per-pixel path.
+    var prng = std.Random.DefaultPrng.init(3);
+    for (source) |*p| {
+        const a = prng.random().int(u8);
+        const c = prng.random().uintAtMost(u8, a);
+        p.* = (@as(u32, a) << 24) | (@as(u32, c) << 8) | c;
+    }
+    subject.TestAccess.unpremultiplyCardScalar(expected, source);
+    subject.TestAccess.unpremultiplyCard(actual, source);
+    try std.testing.expectEqualSlices(u32, expected, actual);
+}
+
+test "straight-alpha layer copy matches the premultiplied card over an opaque backdrop" {
+    var premultiplied = [_]u32{ 0x00000000, 0xff123456, 0x80402010, 0x40404040, 0x01010000, 0xc0806040 };
+    var straight: [premultiplied.len]u32 = undefined;
+    subject.TestAccess.unpremultiplyCard(&straight, &premultiplied);
+    const backdrop: u32 = 0xff9a7b5c;
+    for (premultiplied, straight) |p, s| {
+        const a = p >> 24;
+        try std.testing.expectEqual(a, s >> 24);
+        inline for ([_]u5{ 0, 8, 16 }) |shift| {
+            const d = (backdrop >> shift) & 0xff;
+            const old: u32 = @min(255, ((p >> shift) & 0xff) + d * (255 - a) / 255);
+            const hardware = (((s >> shift) & 0xff) * a + d * (255 - a)) / 255;
+            try std.testing.expect(@abs(@as(i32, @intCast(old)) - @as(i32, @intCast(hardware))) <= 1);
+        }
+    }
+}
+
+test "an active volume OSD does not force a UI frame" {
+    osd.triggerOsd(.volume, 5, 0, 1_000_000_000, 0);
+    defer osd.resetState();
+    try std.testing.expect(osd.osdShouldRender());
+    try std.testing.expect(!subject.uiPresentRequired());
 }

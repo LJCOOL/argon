@@ -242,7 +242,6 @@ test "frame presenter rotates a display image into its page" {
     try std.testing.expectEqual(fb_frame_presenter.Status.presented, fb_frame_presenter.present(frame));
     try std.testing.expectEqual(@as(u32, 0xff000000) | (11 * W + 13), fake.pixel(1, 13, 11));
     try std.testing.expectEqual(@as(u32, 0), fake.pixel(0, 13, 11));
-
 }
 
 test "heap display memory allocates and frees" {
@@ -677,4 +676,50 @@ test "shared screen without DRM stays on fbdev and is tried once" {
     try std.testing.expect(xu.displayScreen() == null);
     xu.closeDisplayScreen();
     try std.testing.expectEqual(xu.ScreenState.unavailable, xu.screen_state);
+}
+
+test "content keys hold until something else writes staging or the layer" {
+    const allocator = std.testing.allocator;
+    var fake = try FakeFb.create(allocator, 2);
+    defer fake.destroy(allocator);
+    defer fb_frame_presenter.withFb(null);
+    try initFramePresenter(&fake);
+    defer fb_frame_presenter.deinit();
+
+    fb_frame_presenter.markStaging(7);
+    fb_frame_presenter.markLayer(.osd, 9);
+    try std.testing.expect(fb_frame_presenter.stagingHolds(7));
+    try std.testing.expect(!fb_frame_presenter.stagingHolds(8));
+    try std.testing.expect(fb_frame_presenter.layerHolds(.osd, 9));
+    try std.testing.expect(!fb_frame_presenter.layerHolds(.badge, 9));
+
+    const request = frame_request.FrameRequest{ .content = .display_image, .page = 1 };
+    const frame = fb_frame_presenter.beginFrame(&request) orelse return error.NoFrame;
+    // Beginning a frame keeps the content; taking writable pixels drops it.
+    try std.testing.expect(fb_frame_presenter.stagingHolds(7));
+    _ = fb_frame_presenter.stagingPixels(frame);
+    try std.testing.expect(!fb_frame_presenter.stagingHolds(7));
+    fb_frame_presenter.cancelFrame(frame);
+    _ = fb_frame_presenter.layerBytes(.osd);
+    try std.testing.expect(!fb_frame_presenter.layerHolds(.osd, 9));
+    fb_frame_presenter.markStaging(0);
+    try std.testing.expect(!fb_frame_presenter.stagingHolds(0));
+
+    fb_frame_presenter.markStaging(5);
+    try initFramePresenter(&fake);
+    try std.testing.expect(!fb_frame_presenter.stagingHolds(5));
+}
+
+test "the cheats card fits the OSD layer" {
+    const allocator = std.testing.allocator;
+    var fake = try FakeFb.create(allocator, 2);
+    defer fake.destroy(allocator);
+    defer fb_frame_presenter.withFb(null);
+    try initFramePresenter(&fake);
+    defer fb_frame_presenter.deinit();
+    try fillTile(.osd, 560, 444, 0xffff0000);
+    const request = frame_request.FrameRequest{ .content = .display_image, .page = 1, .osd = .{ .x = 40, .y = 18, .width = 560, .height = 444 } };
+    const frame = fb_frame_presenter.beginFrame(&request) orelse return error.NoFrame;
+    try std.testing.expectEqual(fb_frame_presenter.Status.presented, fb_frame_presenter.present(frame));
+    try std.testing.expectEqual(@as(u32, 0xffff0000), fake.pixel(1, 320, 461));
 }

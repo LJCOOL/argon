@@ -95,6 +95,39 @@ pub fn restoreScreenshotPath(buf: []u8, slot_dir: []const u8) ?[:0]const u8 {
     return pathWithName(buf, slot_dir, restore_screenshot_filename);
 }
 
+/// Maps `x.state` to its cheat sidecar `x.cheats`, otherwise appends `.cheats`.
+pub fn sidecarPath(buf: []u8, state_path: []const u8) ?[:0]const u8 {
+    const stem = if (std.mem.endsWith(u8, state_path, ".state")) state_path[0 .. state_path.len - ".state".len] else state_path;
+    return std.fmt.bufPrintZ(buf, "{s}.cheats", .{stem}) catch null;
+}
+
+/// Unlinks `path`; true when it is gone afterwards (absent counts as gone).
+fn unlinkGone(path: [:0]const u8) bool {
+    const rc: isize = @bitCast(linux.unlinkat(linux.AT.FDCWD, path.ptr, 0));
+    return rc >= 0 or -rc == @as(isize, @intFromEnum(linux.E.NOENT));
+}
+
+/// Commits a staged state at `state_path` with its cheat sidecar: removes the old
+/// sidecar, writes `sidecar` (null leaves none), then renames the staged state.
+/// On failure no new sidecar remains beside `state_path`; the caller removes `staged`.
+fn commitWithSidecar(staged: [:0]const u8, state_path: [:0]const u8, sidecar: ?[]const u8) bool {
+    var sidecar_buf: [1056]u8 = undefined;
+    const sidecar_path = sidecarPath(&sidecar_buf, state_path) orelse return false;
+    if (!unlinkGone(sidecar_path)) return false;
+    if (sidecar) |bytes| {
+        if (!writeBytesAtomically(sidecar_path, bytes)) {
+            _ = linux.unlinkat(linux.AT.FDCWD, sidecar_path.ptr, 0);
+            return false;
+        }
+    }
+    const renamed: isize = @bitCast(linux.renameat(linux.AT.FDCWD, staged.ptr, linux.AT.FDCWD, state_path.ptr));
+    if (renamed < 0) {
+        _ = linux.unlinkat(linux.AT.FDCWD, sidecar_path.ptr, 0);
+        return false;
+    }
+    return true;
+}
+
 fn writeAll(fd: i32, buf: []const u8) bool {
     var written: usize = 0;
     while (written < buf.len) {
@@ -105,7 +138,8 @@ fn writeAll(fd: i32, buf: []const u8) bool {
     return true;
 }
 
-fn writeBytesAtomically(path: [:0]const u8, bytes: []const u8) bool {
+/// Writes `bytes` to `path` through a synced temp file and rename.
+pub fn writeBytesAtomically(path: [:0]const u8, bytes: []const u8) bool {
     var temp_buf: [1024]u8 = undefined;
     const temp_path = std.fmt.bufPrintZ(&temp_buf, "{s}.tmp", .{path}) catch return false;
     _ = linux.unlinkat(linux.AT.FDCWD, temp_path.ptr, 0);
@@ -353,6 +387,26 @@ pub fn saveAndDiscard(
     return true;
 }
 
+/// Serializes state to `path` with its cheat sidecar (null leaves none); a sidecar
+/// failure fails the save and leaves the previous state in place.
+pub fn saveWithSidecar(
+    fns: *const libretro.CoreFns,
+    allocator: std.mem.Allocator,
+    path: [:0]const u8,
+    cheat_sidecar: ?[]const u8,
+) bool {
+    var staged_buf: [1056]u8 = undefined;
+    const staged = std.fmt.bufPrintZ(&staged_buf, "{s}.pending", .{path}) catch return false;
+    _ = linux.unlinkat(linux.AT.FDCWD, staged.ptr, 0);
+    defer _ = linux.unlinkat(linux.AT.FDCWD, staged.ptr, 0);
+    if (!saveAndDiscard(fns, allocator, staged)) return false;
+    if (!commitWithSidecar(staged, path, cheat_sidecar)) {
+        argonrun_log.err("savestate: cheat sidecar or commit failed");
+        return false;
+    }
+    return true;
+}
+
 /// Sparse state files store a header, a nonzero-page bitmap, then only nonzero pages.
 const sparse_magic = "ARGNSPS1";
 const sparse_page: usize = 4096;
@@ -537,6 +591,7 @@ pub fn loadWithRestore(
     path: [:0]const u8,
     slot_dir: [:0]const u8,
     frame: ?core_frame.FrameView,
+    cheat_sidecar: ?[]const u8,
 ) bool {
     var restore_buf: [1024]u8 = undefined;
     var frame_buf: [1024]u8 = undefined;
@@ -552,18 +607,44 @@ pub fn loadWithRestore(
     defer _ = linux.unlinkat(linux.AT.FDCWD, staged_path.ptr, 0);
 
     if (!load(fns, allocator, path)) return false;
-    const renamed: isize = @bitCast(linux.renameat(linux.AT.FDCWD, staged_path.ptr, linux.AT.FDCWD, restore_path.ptr));
-    if (renamed < 0) {
+    // `cheat_sidecar` is the set that was on before this load, so it belongs to Restore.
+    if (!commitWithSidecar(staged_path, restore_path, cheat_sidecar)) {
         _ = load(fns, allocator, staged_path);
         return false;
     }
+    writeRestorePreview(allocator, frame_path, frame);
+    return true;
+}
 
+fn writeRestorePreview(allocator: std.mem.Allocator, frame_path: [:0]const u8, frame: ?core_frame.FrameView) void {
     const preview_saved = if (frame) |view| blk: {
         const encoded = core_frame.encode(allocator, view) catch break :blk false;
         defer allocator.free(encoded);
         break :blk writeBytesAtomically(frame_path, encoded);
     } else false;
     if (!preview_saved) _ = linux.unlinkat(linux.AT.FDCWD, frame_path.ptr, 0);
+}
+
+/// Serializes the live game into Restore (state, preview and cheat sidecar) without loading anything.
+pub fn writeRestoreSlot(
+    fns: *const libretro.CoreFns,
+    allocator: std.mem.Allocator,
+    slot_dir: [:0]const u8,
+    frame: ?core_frame.FrameView,
+    cheat_sidecar: ?[]const u8,
+) bool {
+    _ = linux.mkdir(slot_dir.ptr, 0o755);
+    var restore_buf: [1024]u8 = undefined;
+    var frame_buf: [1024]u8 = undefined;
+    var staged_buf: [1056]u8 = undefined;
+    const restore_path = restoreStatePath(&restore_buf, slot_dir) orelse return false;
+    const frame_path = restoreScreenshotPath(&frame_buf, slot_dir) orelse return false;
+    const staged_path = std.fmt.bufPrintZ(&staged_buf, "{s}.pending", .{restore_path}) catch return false;
+    _ = linux.unlinkat(linux.AT.FDCWD, staged_path.ptr, 0);
+    defer _ = linux.unlinkat(linux.AT.FDCWD, staged_path.ptr, 0);
+    if (!saveAndDiscard(fns, allocator, staged_path)) return false;
+    if (!commitWithSidecar(staged_path, restore_path, cheat_sidecar)) return false;
+    writeRestorePreview(allocator, frame_path, frame);
     return true;
 }
 
@@ -632,6 +713,7 @@ pub fn saveNewStateFromCore(
     allocator: std.mem.Allocator,
     dir_path: [:0]const u8,
     frame: ?core_frame.FrameView,
+    cheat_sidecar: ?[]const u8,
 ) SavedStateResult {
     _ = linux.mkdir(dir_path.ptr, 0o755);
 
@@ -657,8 +739,7 @@ pub fn saveNewStateFromCore(
         return .failed;
     }
 
-    const rename_result: isize = @bitCast(linux.renameat(linux.AT.FDCWD, temp_state_path.ptr, linux.AT.FDCWD, state_path.ptr));
-    if (rename_result < 0) {
+    if (!commitWithSidecar(temp_state_path, state_path, cheat_sidecar)) {
         _ = linux.unlinkat(linux.AT.FDCWD, temp_state_path.ptr, 0);
         return .failed;
     }
@@ -684,16 +765,18 @@ pub fn deleteSavedState(dir_path: [:0]const u8, id: StateId) void {
     const frame_path = savedFramePath(&frame_buf, dir_path, id) orelse return;
     _ = linux.unlinkat(linux.AT.FDCWD, state_path.ptr, 0);
     _ = linux.unlinkat(linux.AT.FDCWD, frame_path.ptr, 0);
+    var sidecar_buf: [1056]u8 = undefined;
+    if (sidecarPath(&sidecar_buf, state_path)) |sidecar| _ = linux.unlinkat(linux.AT.FDCWD, sidecar.ptr, 0);
 }
 
-fn copyFileAtomically(allocator: std.mem.Allocator, source_path: [:0]const u8, destination_path: [:0]const u8) bool {
+fn copyFileAtomically(allocator: std.mem.Allocator, source_path: [:0]const u8, destination_path: [:0]const u8, allow_empty: bool) bool {
     const source_fd_raw: isize = @bitCast(linux.open(source_path.ptr, .{ .ACCMODE = .RDONLY, .CLOEXEC = true }, 0));
     if (source_fd_raw < 0) return false;
     const source_fd: i32 = @intCast(source_fd_raw);
     defer _ = linux.close(source_fd);
 
     const file_size_u64 = fileSize(source_fd) orelse return false;
-    if (file_size_u64 == 0 or file_size_u64 > @as(u64, std.math.maxInt(usize))) return false;
+    if ((file_size_u64 == 0 and !allow_empty) or file_size_u64 > @as(u64, std.math.maxInt(usize))) return false;
     const file_size: usize = @intCast(file_size_u64);
     const bytes = allocator.alloc(u8, file_size) catch return false;
     defer allocator.free(bytes);
@@ -708,7 +791,28 @@ fn copyFileAtomically(allocator: std.mem.Allocator, source_path: [:0]const u8, d
     return writeBytesAtomically(destination_path, bytes);
 }
 
-/// Copies the current autosave and screenshot into Restore.
+/// Matches the cheat module's sidecar read limit.
+const max_sidecar_bytes = 64 * 1024;
+
+/// Reads a whole small file; null when absent, an error when unreadable or oversized.
+fn readSmallFile(allocator: std.mem.Allocator, path: [:0]const u8) error{Unreadable}!?[]u8 {
+    const fd_raw: isize = @bitCast(linux.open(path.ptr, .{ .ACCMODE = .RDONLY, .CLOEXEC = true }, 0));
+    if (fd_raw < 0) {
+        if (-fd_raw == @as(isize, @intFromEnum(linux.E.NOENT))) return null;
+        return error.Unreadable;
+    }
+    const fd: i32 = @intCast(fd_raw);
+    defer _ = linux.close(fd);
+    const size_u64 = fileSize(fd) orelse return error.Unreadable;
+    if (size_u64 > max_sidecar_bytes) return error.Unreadable;
+    const size: usize = @intCast(size_u64);
+    const bytes = allocator.alloc(u8, size) catch return error.Unreadable;
+    errdefer allocator.free(bytes);
+    if (size > 0 and !preadAll(fd, bytes, 0)) return error.Unreadable;
+    return bytes;
+}
+
+/// Copies the current autosave, its cheat sidecar and screenshot into Restore.
 pub fn copyToRestoreSlot(
     allocator: std.mem.Allocator,
     src_auto_path: [:0]const u8,
@@ -719,9 +823,20 @@ pub fn copyToRestoreSlot(
 
     var state_buf: [512]u8 = undefined;
     var frame_buf: [512]u8 = undefined;
+    var staged_buf: [544]u8 = undefined;
     const state_path = restoreStatePath(&state_buf, slot_dir_path) orelse return false;
     const frame_path = restoreScreenshotPath(&frame_buf, slot_dir_path) orelse return false;
-    if (!copyFileAtomically(allocator, src_auto_path, state_path)) return false;
+    const staged_path = std.fmt.bufPrintZ(&staged_buf, "{s}.pending", .{state_path}) catch return false;
+    _ = linux.unlinkat(linux.AT.FDCWD, staged_path.ptr, 0);
+    defer _ = linux.unlinkat(linux.AT.FDCWD, staged_path.ptr, 0);
+    if (!copyFileAtomically(allocator, src_auto_path, staged_path, false)) return false;
+
+    // The autosave's sidecar moves with it; none means Restore loads with all cheats off.
+    var src_sidecar_buf: [1056]u8 = undefined;
+    const src_sidecar_path = sidecarPath(&src_sidecar_buf, src_auto_path) orelse return false;
+    const src_sidecar = readSmallFile(allocator, src_sidecar_path) catch return false;
+    defer if (src_sidecar) |bytes| allocator.free(bytes);
+    if (!commitWithSidecar(staged_path, state_path, src_sidecar)) return false;
 
     const source_frame_fd_raw: isize = @bitCast(linux.open(src_ss_path.ptr, .{ .ACCMODE = .RDONLY, .CLOEXEC = true }, 0));
     if (source_frame_fd_raw < 0) {

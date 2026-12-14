@@ -211,7 +211,7 @@ pub const FramePresenter = struct {
     /// Computes OSD layer geometry from screen width and scale without allocating.
     pub fn osdLayerDimensions(screen_width: u32, ui_scale: u8) struct { stride_bytes: u32, height: u32, bytes: u32 } {
         const stride_bytes = screen_width * 4;
-        const height = @max(@as(u32, 312), @as(u32, ui_scale) * 156);
+        const height = @max(@as(u32, 444), @as(u32, ui_scale) * 222);
         return .{ .stride_bytes = stride_bytes, .height = height, .bytes = stride_bytes * height };
     }
 
@@ -243,6 +243,28 @@ pub const FramePresenter = struct {
     pub fn stageFullFrame(frame: *Frame, pixels: []const u8) bool {
         _ = .{ frame, pixels };
         return false;
+    }
+
+    /// Returns false: nothing is retained between frames.
+    pub fn stagingHolds(key: u32) bool {
+        _ = key;
+        return false;
+    }
+
+    /// Does nothing: nothing is retained between frames.
+    pub fn markStaging(key: u32) void {
+        _ = key;
+    }
+
+    /// Returns false: nothing is retained between frames.
+    pub fn layerHolds(layer: Layer, key: u32) bool {
+        _ = .{ layer, key };
+        return false;
+    }
+
+    /// Does nothing: nothing is retained between frames.
+    pub fn markLayer(layer: Layer, key: u32) void {
+        _ = .{ layer, key };
     }
 
     /// Does nothing because the stub has no staging buffer.

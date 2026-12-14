@@ -110,3 +110,8 @@ test "nextFreeAt reports the earliest cooling deadline" {
     _ = try showFrame(&slots, 200);
     try std.testing.expectEqual(@as(?u64, 100 + fs.cool_ns), slots.nextFreeAt());
 }
+
+test "a superseded slot cools across two vblanks, so a commit that misses one cannot tear" {
+    const longest_vblank_ns: u64 = 17_180_000;
+    try std.testing.expect(fs.cool_ns > 2 * longest_vblank_ns);
+}

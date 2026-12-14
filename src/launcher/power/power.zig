@@ -11,8 +11,15 @@ const settings = @import("settings");
 
 /// Gives configured framebuffer byte count.
 pub const fb_size = device.config.screen_width * device.config.screen_height * device.config.bytes_per_pixel;
-/// Holds the zero frame after animation.
-pub var fb_zero_buf: [fb_size]u8 align(4) = std.mem.zeroes([fb_size]u8);
+/// Holds the opaque black frame shown after the animation. Alpha must be 0xFF: on a display
+/// whose fb0 layer blends per pixel (Brick), zero alpha shows the layers underneath.
+pub const fb_black_buf: [fb_size]u8 align(4) = blk: {
+    @setEvalBranchQuota(fb_size * 2);
+    var buf: [fb_size]u8 = @splat(0);
+    var i: usize = 3;
+    while (i < fb_size) : (i += 4) buf[i] = 0xFF;
+    break :blk buf;
+};
 
 /// Holds the captured pre-shutdown frame, upright and logical.
 pub var fb_anim_src: [fb_size]u8 align(4) = undefined;
@@ -245,7 +252,7 @@ pub fn renderCrtSqueezeFrame(t: f32, src: *const [fb_size]u8, dest: *[fb_size]u8
         const dest_row = @as(u32, y) * row_stride;
 
         if (source_y_f < 0.0 or source_y_f >= @as(f32, @floatFromInt(device.config.screen_height))) {
-            @memset(dest[dest_row .. dest_row + row_stride], 0);
+            @memcpy(dest[dest_row .. dest_row + row_stride], fb_black_buf[0..row_stride]);
             continue;
         }
 
@@ -263,7 +270,6 @@ pub fn renderCrtSqueezeFrame(t: f32, src: *const [fb_size]u8, dest: *[fb_size]u8
             const b_c = @as(u32, src[src_ceil_row + x + 0]);
             const g_c = @as(u32, src[src_ceil_row + x + 1]);
             const r_c = @as(u32, src[src_ceil_row + x + 2]);
-            const a = src[src_floor_row + x + 3];
 
             const b_lerp = @as(f32, @floatFromInt(b_f)) * (1.0 - frac) + @as(f32, @floatFromInt(b_c)) * frac;
             const g_lerp = @as(f32, @floatFromInt(g_f)) * (1.0 - frac) + @as(f32, @floatFromInt(g_c)) * frac;
@@ -272,7 +278,7 @@ pub fn renderCrtSqueezeFrame(t: f32, src: *const [fb_size]u8, dest: *[fb_size]u8
             dest[dest_row + x + 0] = @as(u8, @intCast(@min(@as(u32, @intFromFloat(b_lerp * amp)), 255)));
             dest[dest_row + x + 1] = @as(u8, @intCast(@min(@as(u32, @intFromFloat(g_lerp * amp)), 255)));
             dest[dest_row + x + 2] = @as(u8, @intCast(@min(@as(u32, @intFromFloat(r_lerp * amp)), 255)));
-            dest[dest_row + x + 3] = a;
+            dest[dest_row + x + 3] = 0xFF;
         }
     }
 }
@@ -295,7 +301,7 @@ pub fn renderCrtFadeFrame(t: f32, src: *const [fb_size]u8, dest: *[fb_size]u8) v
         const dest_row = @as(u32, y) * row_stride;
 
         if (effective_brightness < 0.01) {
-            @memset(dest[dest_row .. dest_row + row_stride], 0);
+            @memcpy(dest[dest_row .. dest_row + row_stride], fb_black_buf[0..row_stride]);
             continue;
         }
 
@@ -413,6 +419,7 @@ pub fn renderCrtShutdown(owner_pid: linux.pid_t) OwnerHold {
 
     var display = device.openDisplay() catch return hold;
     defer display.close();
+    display.writeInPlace();
     _ = playShutdown(&display, shutdownAnimationsEnabled());
     return hold;
 }
@@ -457,7 +464,7 @@ fn playShutdown(display: anytype, animate: bool) bool {
         }
     }
 
-    display.present(words(&fb_zero_buf)) catch {};
+    display.present(words(&fb_black_buf)) catch {};
     return true;
 }
 
@@ -474,6 +481,7 @@ pub fn renderCrtWake(hold: *OwnerHold) void {
     if (!anim_src_valid) return;
     var display = device.openDisplay() catch return;
     defer display.close();
+    display.writeInPlace();
     playWake(&display, shutdownAnimationsEnabled());
 }
 

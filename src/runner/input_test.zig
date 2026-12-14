@@ -28,6 +28,7 @@ const libretro = subject.TestAccess.libretro;
 const menuExitHolds = subject.menuExitHolds;
 const pointerStateCallback = subject.TestAccess.pointerStateCallback;
 const std = @import("std");
+const input_map = @import("input_map");
 const vol_brt = subject.TestAccess.vol_brt;
 const consumePendingVolume = subject.consumePendingVolume;
 const consumePendingBrightness = subject.consumePendingBrightness;
@@ -1514,4 +1515,125 @@ test "moving a stick counts as activity; a still one does not" {
     device.test_sticks = .{ .right_x = 8000 + 4096 };
     inputPollCallback();
     try std.testing.expect(subject.consumeAnyEventSeen(&h.st));
+}
+
+fn chordOpensCheats(layout: input_map.ButtonLayout, back_key: u16) !void {
+    var h: ChordHarness = undefined;
+    h.st = .{};
+    try h.begin();
+    defer h.end();
+
+    subject.setButtonLayout(&h.st, layout);
+    subject.setCheatsAvailable(&h.st, true);
+    try h.feed(&.{
+        chordKey(device.config.KEY_MENU, EV_KEY_DOWN),
+        chordKey(back_key, EV_KEY_DOWN),
+        chordKey(back_key, EV_KEY_UP),
+    });
+    try std.testing.expect(subject.consumePendingCheatsOpen(&h.st));
+    try std.testing.expect(!subject.consumePendingCheatsOpen(&h.st));
+    try std.testing.expectEqual(@as(u32, 0), h.st.button_state);
+}
+
+test "menu plus back opens cheats on nintendo" {
+    try chordOpensCheats(.nintendo, device.config.KEY_B);
+}
+
+test "menu plus back opens cheats on playstation" {
+    try chordOpensCheats(.playstation, device.config.KEY_A);
+}
+
+test "cheats chord ignored when unavailable" {
+    var st: subject.State = .{};
+    var used = false;
+    try std.testing.expect(!subject.handleCheatsOpenEvent(&st, true, device.config.KEY_B, EV_KEY_DOWN, &used, .nintendo));
+    try std.testing.expect(!used);
+    try std.testing.expect(!subject.consumePendingCheatsOpen(&st));
+
+    subject.setCheatsAvailable(&st, true);
+    try std.testing.expect(!subject.handleCheatsOpenEvent(&st, false, device.config.KEY_B, EV_KEY_DOWN, &used, .nintendo));
+    try std.testing.expect(!subject.handleCheatsOpenEvent(&st, true, device.config.KEY_A, EV_KEY_DOWN, &used, .nintendo));
+    try std.testing.expect(!subject.consumePendingCheatsOpen(&st));
+}
+
+test "cheat menu maps actions per layout" {
+    var h: ChordHarness = undefined;
+    h.st = .{};
+    try h.begin();
+    defer h.end();
+
+    subject.setButtonLayout(&h.st, .playstation);
+    subject.setCheatMenuActive(&h.st, true);
+    try h.feed(&.{
+        chordKey(device.config.KEY_X, EV_KEY_DOWN),
+        chordKey(device.config.KEY_Y, EV_KEY_DOWN),
+        chordKey(device.config.KEY_B, EV_KEY_DOWN),
+        chordKey(device.config.KEY_A, EV_KEY_DOWN),
+        chordKey(device.config.KEY_UP, EV_KEY_DOWN),
+        chordKey(device.config.KEY_DOWN, EV_KEY_DOWN),
+        chordKey(device.config.KEY_L, EV_KEY_DOWN),
+        chordKey(device.config.KEY_R, EV_KEY_DOWN),
+    });
+    const CheatMenuEvent = subject.CheatMenuEvent;
+    try std.testing.expectEqual(@as(?CheatMenuEvent, .reset_game), subject.consumeCheatMenuEvent(&h.st));
+    try std.testing.expectEqual(@as(?CheatMenuEvent, .filter), subject.consumeCheatMenuEvent(&h.st));
+    try std.testing.expectEqual(@as(?CheatMenuEvent, .toggle), subject.consumeCheatMenuEvent(&h.st));
+    try std.testing.expectEqual(@as(?CheatMenuEvent, .close), subject.consumeCheatMenuEvent(&h.st));
+    try std.testing.expectEqual(@as(?CheatMenuEvent, .up), subject.consumeCheatMenuEvent(&h.st));
+    try std.testing.expectEqual(@as(?CheatMenuEvent, .down), subject.consumeCheatMenuEvent(&h.st));
+    try std.testing.expectEqual(@as(?CheatMenuEvent, .page_up), subject.consumeCheatMenuEvent(&h.st));
+    try std.testing.expectEqual(@as(?CheatMenuEvent, .page_down), subject.consumeCheatMenuEvent(&h.st));
+    try std.testing.expectEqual(@as(?CheatMenuEvent, null), subject.consumeCheatMenuEvent(&h.st));
+    try std.testing.expectEqual(@as(u32, 0), h.st.button_state);
+    try std.testing.expectEqual(@as(usize, 0), h.st.save_state_menu_event_count);
+
+    subject.setCheatMenuActive(&h.st, false);
+    try std.testing.expectEqual(@as(?CheatMenuEvent, null), subject.consumeCheatMenuEvent(&h.st));
+}
+
+test "cheats chord does not trigger menu exit" {
+    var h: ChordHarness = undefined;
+    h.st = .{};
+    try h.begin();
+    defer h.end();
+
+    subject.setCheatsAvailable(&h.st, true);
+    try h.feed(&.{
+        chordKey(device.config.KEY_MENU, EV_KEY_DOWN),
+        chordKey(device.config.KEY_B, EV_KEY_DOWN),
+        chordKey(device.config.KEY_MENU, EV_KEY_UP),
+    });
+    try std.testing.expect(h.st.menu_cheats_used);
+    try std.testing.expect(!subject.menuCycleExits(&h.st, 100_000));
+    try std.testing.expect(!subject.consumePendingSaveStateOpen(&h.st));
+}
+
+test "both sticks move the cheats menu" {
+    for ([_]bool{ false, true }) |analog| {
+        var h: ChordHarness = undefined;
+        h.st = .{ .analog_sticks = analog };
+        try h.begin();
+        defer h.end();
+        subject.setCheatMenuActive(&h.st, true);
+
+        try h.feed(&.{ chordKey(stick_keys.left.up, EV_KEY_DOWN), chordKey(stick_keys.left.up, EV_KEY_UP) });
+        try h.feed(&.{ chordKey(stick_keys.right.down, EV_KEY_DOWN), chordKey(stick_keys.right.down, EV_KEY_UP) });
+        try std.testing.expectEqual(subject.CheatMenuEvent.up, subject.consumeCheatMenuEvent(&h.st).?);
+        try std.testing.expectEqual(subject.CheatMenuEvent.down, subject.consumeCheatMenuEvent(&h.st).?);
+        try std.testing.expectEqual(null, subject.consumeCheatMenuEvent(&h.st));
+    }
+}
+
+test "a right stick held as the cheats menu closes leaves no direction pressed or blocked" {
+    var h: ChordHarness = undefined;
+    h.st = .{};
+    try h.begin();
+    defer h.end();
+
+    subject.setCheatMenuActive(&h.st, true);
+    try h.feed(&.{chordKey(stick_keys.right.down, EV_KEY_DOWN)});
+    subject.setCheatMenuActive(&h.st, false);
+    try std.testing.expectEqual(@as(u32, 0), h.st.button_state);
+    try h.feed(&.{ chordKey(stick_keys.right.down, EV_KEY_UP), chordKey(device.config.KEY_DOWN, EV_KEY_DOWN) });
+    try std.testing.expectEqual(DOWN_BIT, h.st.button_state);
 }

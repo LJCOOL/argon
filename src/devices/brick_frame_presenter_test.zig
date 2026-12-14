@@ -398,7 +398,7 @@ test "a declined plan cancels its slot" {
     var core = try openCore(&fake);
     defer core.stop();
     var request = cpuRequest();
-    request.osd = .{ .x = 0, .y = 0, .width = 1024, .height = 469 };
+    request.osd = .{ .x = 0, .y = 0, .width = 1024, .height = de_session.osd_rows + 1 };
     try std.testing.expectEqual(@as(?*presenter.Frame, null), core.beginFrame(&request));
     var free: usize = 0;
     while (core.slots.acquire(fake.now)) |_| free += 1;
@@ -499,4 +499,49 @@ test "the shown frame can be rebuilt after the worker stops" {
     core.complete(frame);
     try std.testing.expect(core.recoverShown(page));
     try std.testing.expectEqual(@as(u32, 0xffabcdef), std.mem.readInt(u32, page[0..4], .little));
+}
+
+test "Brick OSD layer holds the 666-row Cheats card at scale 3" {
+    const dims = presenter.osdLayerDimensions(de_session.screen_width, 3);
+    try std.testing.expectEqual(@as(u32, 666), dims.height);
+    try std.testing.expectEqual(dims.height, de_session.osd_rows);
+    try std.testing.expectEqual(@as(u32, 444), presenter.osdLayerDimensions(de_session.screen_width, 2).height);
+    var request = cpuRequest();
+    request.osd = .{ .x = 166, .y = 51, .width = 692, .height = 666 };
+    try std.testing.expect(layer_plan.plan(&request, de_session.limits) != null);
+}
+
+test "each slot remembers the content it holds, and a write without a mark forgets it" {
+    var fake: Fake = .{};
+    var core = try openCore(&fake);
+    defer core.stop();
+    const request = cpuRequest();
+    var seen: [frame_slots.slot_count]?frame_slots.Slot = @splat(null);
+    // Fill every slot with keyed backdrop and card.
+    for (&seen) |*s| {
+        const frame = core.beginFrame(&request) orelse return error.NoFrame;
+        try std.testing.expect(!core.stagingHolds(7));
+        try std.testing.expect(!core.layerHolds(.osd, 9));
+        _ = core.stagingPixels(frame);
+        core.markStaging(7);
+        _ = core.layerBytes(.osd);
+        core.markLayer(.osd, 9);
+        s.* = frame.slot;
+        core.submit(frame);
+        try std.testing.expect(core.run(frame));
+        core.complete(frame);
+    }
+    // A reused slot still holds both, so nothing needs copying.
+    const frame = core.beginFrame(&request) orelse return error.NoFrame;
+    try std.testing.expect(core.stagingHolds(7));
+    try std.testing.expect(core.layerHolds(.osd, 9));
+    try std.testing.expect(!core.stagingHolds(0));
+    // Any write to the slot drops its key until it is marked again.
+    _ = core.stagingPixels(frame);
+    try std.testing.expect(!core.stagingHolds(7));
+    _ = core.layerBytes(.osd);
+    try std.testing.expect(!core.layerHolds(.osd, 9));
+    core.cancelFrame(frame);
+    // With no frame being prepared, nothing is held.
+    try std.testing.expect(!core.stagingHolds(7));
 }

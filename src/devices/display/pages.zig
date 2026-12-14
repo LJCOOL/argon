@@ -32,10 +32,12 @@ pub const Pages = struct {
     page_bytes: usize,
     /// Reports whether two pages exist and panning is still trusted.
     double: bool,
-    /// Gives the page currently on screen.
-    displayed: u1,
+    /// Gives the page currently on screen; another process may have left a third page shown.
+    displayed: u32,
     /// Keeps the screen info used for pan requests.
     info: fb_mod.FbVarScreenInfo,
+    /// Rewrites the shown page instead of flipping; see `Display.writeInPlace`.
+    in_place: bool = false,
 
     /// Validates a `phys_w` by `phys_h` 32 bpp panel and returns the page layout, or null on mismatch.
     /// Two pages are used only when `yres_virtual >= 2 * yres` and both are mapped.
@@ -47,7 +49,8 @@ pub const Pages = struct {
         const page_bytes = @as(usize, fb.line_length) * info.yres;
         if (fb.mapped.len < page_bytes) return null;
         const double = info.yres_virtual >= 2 * info.yres and fb.mapped.len >= 2 * page_bytes;
-        const displayed: u1 = if (double and info.yoffset == info.yres) 1 else 0;
+        const offset_page = if (info.yres != 0 and info.yoffset % info.yres == 0) info.yoffset / info.yres else 0;
+        const displayed = if (double and (@as(usize, offset_page) + 1) * page_bytes <= fb.mapped.len) offset_page else 0;
         return .{ .page_bytes = page_bytes, .double = double, .displayed = displayed, .info = info };
     }
 
@@ -60,7 +63,7 @@ pub const Pages = struct {
     /// Reports where `present` put a frame.
     pub const Presented = struct {
         /// Gives the page now on screen.
-        page: u1,
+        page: u32,
         /// Reports that this call switched to single buffering after a failed pan.
         fell_back: bool = false,
     };
@@ -69,13 +72,17 @@ pub const Pages = struct {
     /// or into the shown page when single-buffered. A failed pan switches to single buffering and
     /// rewrites the shown page.
     pub fn present(self: *Pages, fb: Fb, writer: anytype) Presented {
+        if (self.in_place) {
+            self.fill(fb, self.displayed, writer);
+            return .{ .page = self.displayed };
+        }
         if (!self.double) {
             self.fill(fb, self.displayed, writer);
             return .{ .page = self.displayed };
         }
-        const target = self.displayed ^ 1;
+        const target: u32 = if (self.displayed == 0) 1 else 0;
         self.fill(fb, target, writer);
-        self.info.yoffset = @as(u32, target) * self.info.yres;
+        self.info.yoffset = target * self.info.yres;
         if (fb.pan(&self.info)) {
             self.displayed = target;
             return .{ .page = target };

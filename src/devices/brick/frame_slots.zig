@@ -5,8 +5,10 @@ const std = @import("std");
 
 /// Frame slots, each with its own staging, OSD and badge buffers.
 pub const slot_count = 4;
-/// Time after a superseding commit before a slot can be written again; vblanks come every 16.07–17.18 ms.
-pub const cool_ns: u64 = 20 * std.time.ns_per_ms;
+/// Time after a superseding commit before a slot can be written again. Vblanks come every
+/// 16.07–17.18 ms, and a commit that misses one latches at the next, so the old buffer can
+/// still be scanned for two vblanks.
+pub const cool_ns: u64 = 35 * std.time.ns_per_ms;
 /// Indexes one frame slot.
 pub const Slot = u2;
 

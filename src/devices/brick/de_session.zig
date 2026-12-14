@@ -20,8 +20,8 @@ pub const screen_width: u32 = 1024;
 /// Brick panel height in pixels.
 pub const screen_height: u32 = 768;
 const screen_bytes: usize = screen_width * screen_height * 4;
-/// OSD layer rows: `osdLayerDimensions(1024, 3)`.
-pub const osd_rows: u32 = 468;
+/// OSD layer rows: `osdLayerDimensions(1024, 3)`, tall enough for the Cheats card.
+pub const osd_rows: u32 = 666;
 /// Badge layer size in pixels, as `osd.FF_BADGE_W` and `osd.BADGE_H`.
 pub const badge_width: u32 = 80;
 /// Badge layer rows.

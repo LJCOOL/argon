@@ -6,6 +6,7 @@ const UiLayout = @import("ui_layout");
 const input = @import("runner_input");
 const libretro = @import("libretro");
 const save_state_menu = @import("save_state_menu.zig");
+const cheats = @import("../cheats/root.zig");
 const video = @import("../video/root.zig");
 const argonrun_log = @import("runner_log");
 
@@ -25,6 +26,8 @@ pub const Config = struct {
     foreground: u32,
     /// Sets the menu accent colour.
     accent: u32,
+    /// Borrows the game's cheat session; null when the runner has none.
+    cheats: ?*cheats.Session = null,
 };
 
 /// Owns the open menu and its canvas while visible.
@@ -61,7 +64,10 @@ pub const Overlay = struct {
                     input.setSaveStateMenuActive(input_state, false);
                     break :blk null;
                 };
-                if (self.menu) |*menu| menu.ui_layout = config.ui_layout;
+                if (self.menu) |*menu| {
+                    menu.ui_layout = config.ui_layout;
+                    menu.cheats = config.cheats;
+                }
             } else |err| {
                 var err_buf: [128]u8 = undefined;
                 const err_msg = std.fmt.bufPrint(&err_buf, "runner: save-state menu canvas allocation failed: {s}", .{@errorName(err)}) catch "runner: save-state menu canvas allocation failed";
@@ -83,12 +89,16 @@ pub const Overlay = struct {
             }
 
             const now_i: i64 = @intCast(video.uiNowNs());
-            menu.renderWithLayout(allocator, self.canvas.?, now_i, .{
-                .background = config.background,
-                .foreground = config.foreground,
-                .accent = config.accent,
-            }, menu_button_layout);
-            video.presentUiFrame(self.canvas.?);
+            // A settled deferred failure shows a stale game frame; recording and screenshots capture presented frames.
+            const settled = video.settleUiDeferredFailure();
+            if (menu.shouldRender(now_i, settled or video.uiPresentRequired())) {
+                menu.renderWithLayout(allocator, self.canvas.?, now_i, .{
+                    .background = config.background,
+                    .foreground = config.foreground,
+                    .accent = config.accent,
+                }, menu_button_layout);
+                menu.finishFrame(now_i, video.presentUiFrame(self.canvas.?));
+            }
 
             if (menu.transitionComplete(now_i)) {
                 menu.deinit(allocator);

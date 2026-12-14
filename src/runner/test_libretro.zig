@@ -13,4 +13,10 @@ pub const CoreFns = struct {
     retro_get_memory_data: *const fn (id: c_uint) ?*anyopaque = undefined,
     /// Scripts core memory size lookups.
     retro_get_memory_size: *const fn (id: c_uint) usize = undefined,
+    /// Scripts cheat clearing.
+    retro_cheat_reset: ?*const fn () callconv(.c) void = null,
+    /// Scripts cheat installation.
+    retro_cheat_set: ?*const fn (c_uint, bool, [*c]const u8) callconv(.c) void = null,
+    /// Scripts core reset.
+    retro_reset: ?*const fn () callconv(.c) void = null,
 };

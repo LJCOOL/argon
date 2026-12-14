@@ -195,9 +195,9 @@ fn currentAvailability() Availability {
     const clear = flip_gfx.clearSource();
     return .{
         .clear_source = if (clear) |source| flip_gfx.isValidPlanSource(source) else false,
-        .overlay_layer = flip_gfx.layerBytes(.overlay) != null,
-        .osd_layer = flip_gfx.layerBytes(.osd) != null,
-        .badge_layer = flip_gfx.layerBytes(.badge) != null,
+        .overlay_layer = flip_gfx.layerAvailable(.overlay),
+        .osd_layer = flip_gfx.layerAvailable(.osd),
+        .badge_layer = flip_gfx.layerAvailable(.badge),
         .lcd_mask = flip_gfx.lcdMaskAvailable(),
     };
 }
@@ -555,6 +555,12 @@ pub fn stagingPixels(frame: *Frame) ?[]u32 {
     const pointer = flip_gfx.stagingPtr() orelse return null;
     return @as([*]u32, @ptrCast(@alignCast(pointer)))[0 .. flip_gfx.stagingAllocationBytes() / @sizeOf(u32)];
 }
+
+/// Content keys for skipping rewrites of persistent staging and layers; see flip_gfx.
+pub const stagingHolds = flip_gfx.stagingHolds;
+pub const markStaging = flip_gfx.markStaging;
+pub const layerHolds = flip_gfx.layerHolds;
+pub const markLayer = flip_gfx.markLayer;
 
 /// Copies one complete upright image into staging and returns success.
 pub fn stageFullFrame(frame: *Frame, pixels: []const u8) bool {

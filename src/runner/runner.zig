@@ -35,6 +35,8 @@ const menu = @import("menu/root.zig");
 const shutdown_session = @import("shutdown_session.zig");
 const sleep_session = @import("sleep_session.zig");
 const SleepOps = @import("sleep_ops.zig").SleepOps;
+const cheats = @import("cheats/root.zig");
+const cheat_overlay = @import("cheats/cheat_overlay.zig");
 const ControlIteration = @import("menu/root.zig").ControlIteration;
 const UiLayout = @import("ui_layout");
 
@@ -291,6 +293,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
 
     var input_state: input.State = .{};
     if (startInput(input, &input_state, .{ .touch_controls = params.touch_controls, .n64_control_layouts = params.n64_control_layouts, .analog_sticks = params.analog_sticks })) |message| return .{ .launch_error = message };
+    input.setButtonLayout(&input_state, params.button_layout);
     input.bind(&input_state);
     defer {
         input.unbind();
@@ -352,6 +355,21 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
     if (input_state.analog_sticks) argonrun_log.info("runner: port 0 switched to DUALSHOCK");
     rom_subsystem.refreshDiscHint();
 
+    // Outlives the overlay, sleep and shutdown users: its deinit defer runs after the final save.
+    var cheat_session = cheats.Session.init(allocator, params.io, &fns, params.core_name, params.rom_path, params.savestate_slot_dir);
+    defer cheat_session.deinit();
+    input.setCheatsAvailable(&input_state, cheat_session.available());
+    {
+        var cheats_buf: [64]u8 = undefined;
+        argonrun_log.info(if (cheat_session.available())
+            std.fmt.bufPrint(&cheats_buf, "runner: cheats loaded: {d}", .{cheat_session.count()}) catch "runner: cheats loaded"
+        else if (fns.retro_cheat_reset == null or fns.retro_cheat_set == null)
+            "runner: cheats unavailable: core has no cheat entry points"
+        else
+            "runner: cheats unavailable: no usable cheat file");
+    }
+    osd.setHintsShowCheats(cheat_session.available());
+
     var av_info: libretro.c.retro_system_av_info = undefined;
     fns.retro_get_system_av_info(&av_info);
 
@@ -379,10 +397,12 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
     savestate.loadSram(&fns, allocator, params.save_path);
     argonrun_log.info("runner: SRAM load attempted (no-op if file not found or core manages saves)");
 
+    var autoloaded = false;
     if (params.autoload) {
         // Cores that need an initialized emulator reject states until one frame has run.
         if (libretro.loadNeedsFirstFrame()) invokeCore(fns.retro_run, .suppress_video);
         if (savestate.load(&fns, allocator, params.savestate_path)) {
+            autoloaded = true;
             core_subsystem.logSince("runner: savestate loaded", run_start_ns);
         } else {
             argonrun_log.info("runner: savestate: file not found or failed to load");
@@ -390,6 +410,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
     } else {
         argonrun_log.info("runner: savestate write-only (fresh start)");
     }
+    startCheats(cheats.Session, &cheat_session, autoloaded, params.savestate_path);
 
     // Track the latest core frame for menus and shutdown. Native DS reuses owned staging; other paths retain pixels for duplicate null callbacks.
     video.requestSaveStateFrame(allocator);
@@ -454,11 +475,28 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
         .background = params.theme_background,
         .foreground = params.theme_foreground,
         .accent = params.theme_accent,
+        .cheats = &cheat_session,
     };
     defer {
         save_overlay.deinit(allocator);
         input.setSaveStateMenuActive(&input_state, false);
         video.clearSaveStateFrame();
+    }
+
+    var cheats_card: cheat_overlay.Overlay = .{};
+    const cheats_config: cheat_overlay.Config = .{
+        .io = params.io,
+        .slot_dir = params.savestate_slot_dir,
+        .ui_layout = runner_ui_layout,
+        .button_layout = params.button_layout,
+        .background = params.theme_background,
+        .foreground = params.theme_foreground,
+        .accent = params.theme_accent,
+        .session = &cheat_session,
+    };
+    defer {
+        cheats_card.deinit(allocator);
+        input.setCheatMenuActive(&input_state, false);
     }
 
     var idle_state = idle_watch.IdleWatch.init();
@@ -470,6 +508,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
         .save_path = params.save_path,
         .screenshot_path = params.screenshot_path,
         .audio_state = &audio_state,
+        .cheats = &cheat_session,
     };
 
     const is_dsperate = std.mem.eql(u8, params.core_name, "dsperate");
@@ -496,6 +535,12 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
         if (input.consumePendingScreenSwap(&input_state)) video.toggleDsScreens();
 
         save_overlay.openIfRequested(allocator, &input_state, overlay_config);
+        // Consumed every frame; dropped while Save States is showing.
+        cheats_card.openIfRequested(allocator, &input_state, cheats_config, save_overlay.menu != null);
+        if (cheats_card.runFrame(allocator, &input_state, &fns, cheats_config)) {
+            frame_pacing.pace(&deadline_ns, frame_target_ns);
+            continue;
+        }
         // Recorded menu frames advance UI time by one fixed 60 Hz step each.
         video.stepMenuRecordClock(dev_recording.active() and
             (input.saveStateMenuIsActive(&input_state) or osd.get().active_osd == .settings));
@@ -523,7 +568,8 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
             argonrun_log.warn("runner: settings snapshot failed; card remains closed");
         }
 
-        if (osd.get().active_osd == .settings) {
+        const settings_frame = osd.get().active_osd == .settings;
+        if (settings_frame) {
             settings_card.handle(&params, allocator, &input_state);
         } else {
             if (!core_ran_this_loop) {
@@ -573,14 +619,22 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
         }
     }
 
+    const shutdown_sidecar = cheat_session.sidecarBytes(allocator);
+    defer if (shutdown_sidecar) |bytes| allocator.free(bytes);
     const save_ok = shutdown_session.run(allocator, &fns, .{
         .savestate_path = params.savestate_path,
         .save_path = params.save_path,
         .screenshot_path = params.screenshot_path,
+        .cheat_sidecar = shutdown_sidecar,
     }, should_exit, &swap_after_one_frame, &ds_overclock, &audio_state, &video_state);
 
     argonrun_log.info("runner: game session complete");
     return .{ .autosave_saved = save_ok };
+}
+
+/// Adopts the autoloaded state's cheat sidecar, or applies the persisted set on a fresh start or failed autoload.
+fn startCheats(comptime Session: type, session: *Session, autoloaded: bool, savestate_path: [:0]const u8) void {
+    if (autoloaded) session.adoptFromSidecar(savestate_path) else session.applyStartup();
 }
 
 /// Chooses the core's AV intent for a steady-state frame. dsperate may skip video on a
@@ -613,6 +667,8 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
     pub const steadyCoreAvIntent = ModuleTestOwner.steadyCoreAvIntent;
     /// Provides the AV intent type for regression tests.
     pub const AvIntent = libretro.AvIntent;
+    /// Provides the cheat startup choice for regression tests.
+    pub const startCheats = ModuleTestOwner.startCheats;
     /// Provides the frame-skip start rule for regression tests.
     pub const startsSkip = frame_perf_mod.startsSkip;
 } else struct {};

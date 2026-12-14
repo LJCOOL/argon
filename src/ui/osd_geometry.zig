@@ -19,7 +19,7 @@ pub fn usesLegacyFlipTiles(layout: Layout) bool {
 /// Computes the animated tile position for the selected card.
 pub fn layoutTilePosition(layout: Layout, kind: CardType, progress: f32, appearing: bool) TilePosition {
     const tile_width = if (kind == .settings) layout.px(280) else if (kind == .hints) layout.px(200) else layout.px(layout.viewport_width);
-    const tile_height = if (kind == .hints) layout.px(136) else if (kind == .settings) layout.px(156) else layout.px(28);
+    const tile_height = if (kind == .hints) layout.px(156) else if (kind == .settings) layout.px(156) else layout.px(28);
     const bottom_margin = if (kind == .hints or kind == .settings) layout.px(40) else 0;
     const final_y = layout.origin_y + layout.px(layout.viewport_height) - bottom_margin - tile_height;
     const offscreen_y = layout.origin_y + layout.px(layout.viewport_height + 10);
@@ -45,7 +45,7 @@ pub const CARD_TILE_H: u32 = CARD_H;
 /// Hints card width (pixels).
 pub const HINTS_CARD_W: u32 = 400;
 /// Hints card height (pixels).
-pub const HINTS_CARD_H: u32 = 272;
+pub const HINTS_CARD_H: u32 = 312;
 /// Hints card tile width (pixels).
 pub const HINTS_CARD_TILE_W: u32 = HINTS_CARD_W;
 /// Hints card tile height (pixels).

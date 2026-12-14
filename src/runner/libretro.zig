@@ -166,6 +166,9 @@ pub const CoreFns = struct {
     retro_get_memory_data: *const fn (c_uint) callconv(.c) ?*anyopaque,
     retro_get_memory_size: *const fn (c_uint) callconv(.c) usize,
     retro_set_controller_port_device: ?*const fn (c_uint, c_uint) callconv(.c) void,
+    retro_cheat_reset: ?*const fn () callconv(.c) void,
+    retro_cheat_set: ?*const fn (c_uint, bool, [*c]const u8) callconv(.c) void,
+    retro_reset: ?*const fn () callconv(.c) void,
 };
 
 /// Resolves required symbols and controller support.
@@ -191,6 +194,9 @@ pub fn resolveCore(lib: *std.DynLib) error{CoreSymbolMissing}!CoreFns {
         .retro_get_memory_data = lib.lookup(*const fn (c_uint) callconv(.c) ?*anyopaque, "retro_get_memory_data") orelse return error.CoreSymbolMissing,
         .retro_get_memory_size = lib.lookup(*const fn (c_uint) callconv(.c) usize, "retro_get_memory_size") orelse return error.CoreSymbolMissing,
         .retro_set_controller_port_device = lib.lookup(*const fn (c_uint, c_uint) callconv(.c) void, "retro_set_controller_port_device") orelse null,
+        .retro_cheat_reset = lib.lookup(*const fn () callconv(.c) void, "retro_cheat_reset") orelse null,
+        .retro_cheat_set = lib.lookup(*const fn (c_uint, bool, [*c]const u8) callconv(.c) void, "retro_cheat_set") orelse null,
+        .retro_reset = lib.lookup(*const fn () callconv(.c) void, "retro_reset") orelse null,
     };
 }
 

@@ -186,22 +186,35 @@ pub fn writeSaveStateFrame(path: [:0]const u8) bool {
     return capture.writeFileAtomically(path, encoded);
 }
 
-/// Presents a runner-owned UI canvas through the normal framebuffer/page path.
-pub fn presentUiFrame(pixels: []const u32) void {
+/// Reports whether a UI frame must be presented even when nothing changed.
+pub fn uiPresentRequired() bool {
+    return dev_recording.active() or dev_screenshot.pending();
+}
+
+/// Settles a recorded hardware present failure; true when one was pending, so the UI frame must be redrawn.
+pub fn settleUiDeferredFailure() bool {
+    if (shared.deferred_failure.load(.acquire) == 0) return false;
+    present.settleDeferredPresentFailure();
+    return true;
+}
+
+/// Presents a runner-owned UI canvas through the normal framebuffer/page path; false when nothing was presented.
+pub fn presentUiFrame(pixels: []const u32) bool {
     const framebuffer = &video_state.current().framebuffer;
     const recording = dev_recording.active();
     var recorded = false;
     defer if (recording and !recorded) video_record.recordMenuRepeat();
     const pixel_count = buf_size / @sizeOf(u32);
-    if (pixels.len < pixel_count) return;
+    if (pixels.len < pixel_count) return false;
     settleDeferredPresentFailure();
     const page_count = @max(framebuffer.active_pages, 1);
     const back: u32 = if (framebuffer.db_enabled) (framebuffer.db_page + 1) % page_count else 0;
-    if (!framebuffer.blit_thread.waitUntilPageAvailable(back)) return;
+    if (!framebuffer.blit_thread.waitUntilPageAvailable(back)) return false;
     const destination = std.mem.bytesAsSlice(u32, framebuffer.pixel_bufs[back][0..]);
     @memcpy(destination[0..pixel_count], pixels[0..pixel_count]);
     if (recording) recorded = video_record.recordMenuPage(back);
     submitVideoBuffer(back, dev_screenshot.pending());
+    return true;
 }
 
 /// Reports whether a retained settings preview frame is ready.
@@ -347,22 +360,29 @@ fn tryBeginHardwareFrame(frame_input: requests.FrameInput) ?*presenter.Frame {
     return frame;
 }
 
-fn tryBeginSettingsFrame(back: u32) ?*presenter.Frame {
+fn tryBeginCardFrame(back: u32, background: []const u8, background_key: u32, tile: ?osd_plan.OsdTile, tile_key: u32, patch: ?CardPatch) ?*presenter.Frame {
     const ds = &video_state.current().ds;
     if (!shared.presenter_active.load(.acquire) or !presentReady()) return null;
     if (!screenshot.hardwareMayCapture() and dev_screenshot.pending()) return null;
-    const osd_plan_state = activeOsdState();
-    if (osd_plan_state == .unavailable) return null;
-    const tile = osd_plan.visibleOsdTile(osd_plan_state);
-    const request = requests.settingsFrameRequest(back, tile);
+    const request = requests.cardFrameRequest(back, osd_plan.tileRect(tile));
     const frame = presenter.beginFrame(&request) orelse return null;
     var keep_frame = false;
     defer if (!keep_frame) presenter.cancelFrame(frame);
     if (!presenterStillActive()) return null;
     ds.staged_preview.clear();
-    if (!presenter.stageFullFrame(frame, settings_view.backgroundBytes())) return null;
+    // Staging and the OSD layer persist between frames; a keyed copy is skipped while the
+    // buffer still holds it. Any other writer drops the key, so zero or a miss copies again.
+    if (!presenter.stagingHolds(background_key)) {
+        if (!presenter.stageFullFrame(frame, background)) return null;
+        presenter.markStaging(background_key);
+    }
     if (tile) |visible| {
-        if (!layers.prepareTileLayer(visible.pixels, visible.width, visible.height)) return null;
+        if (!presenter.layerHolds(.osd, tile_key)) {
+            const patched = if (patch) |p| presenter.layerHolds(.osd, p.base_key) and
+                layers.updateTileLayerRows(visible.pixels, visible.width, visible.height, p.rows.top, p.rows.bottom) else false;
+            if (!patched and !layers.prepareTileLayer(visible.pixels, visible.width, visible.height)) return null;
+            presenter.markLayer(.osd, tile_key);
+        }
     }
     keep_frame = true;
     return frame;
@@ -894,24 +914,77 @@ pub const renderDiscOsdIfActive = osd_events.renderDiscOsdIfActive;
 
 /// Submits the cached settings background with the current animated card.
 pub fn compositeAndSubmitSettingsFrame() void {
+    settleDeferredPresentFailure();
+    if (!prepareSettingsBackground()) {
+        // Keep the recording's frame cadence while the backdrop is not ready.
+        if (dev_recording.active()) video_record.recordMenuRepeat();
+        return;
+    }
+    const osd_plan_state = activeOsdState();
+    const card: ?CardTile = if (osd_plan.visibleOsdTile(osd_plan_state)) |tile| .{ .tile = tile } else null;
+    presentCard(settings_view.backgroundBytes(), 0, card, osd_plan_state != .unavailable);
+}
+
+/// A menu card laid over a full-screen backdrop.
+pub const CardTile = struct {
+    /// Straight-alpha pixels and logical rect, as the hardware OSD layer blends them.
+    tile: osd_plan.OsdTile,
+    /// Premultiplied twin of `tile.pixels` for the CPU blend; null blends `tile` as straight alpha.
+    premultiplied: ?[]const u32 = null,
+    /// Names the tile's current pixels (see `newContentKey`); zero copies them every frame.
+    key: u32 = 0,
+    /// How the content named `base_key` differs from `key`: only `rows` changed.
+    patch: ?CardPatch = null,
+};
+
+/// Tile rows `top..bottom`, bottom exclusive.
+pub const RowSpan = struct { top: u32, bottom: u32 };
+
+/// Lets a layer that still holds `base_key` be brought up to date by rewriting only `rows`.
+pub const CardPatch = struct { base_key: u32, rows: RowSpan };
+
+var last_content_key: u32 = 0;
+
+/// Returns a fresh nonzero key naming content passed to `presentCardFrame`. Main thread only.
+pub fn newContentKey() u32 {
+    last_content_key +%= 1;
+    if (last_content_key == 0) last_content_key = 1;
+    return last_content_key;
+}
+
+/// Presents an upright backdrop with a card blended over it, in hardware when the presenter
+/// takes the card's rect and on the CPU otherwise. Recording always composes on the CPU.
+/// `background_key` names the backdrop's pixels (see `newContentKey`); zero copies them every frame.
+pub fn presentCardFrame(background: []const u8, background_key: u32, card: ?CardTile) void {
+    settleDeferredPresentFailure();
+    presentCard(background, background_key, card, true);
+}
+
+fn presentCard(background: []const u8, background_key: u32, card: ?CardTile, hardware_allowed: bool) void {
     const framebuffer = &video_state.current().framebuffer;
     // While recording, compose in software so the page holds the card, and record every submit.
     const recording = dev_recording.active();
     var recorded = false;
     defer if (recording and !recorded) video_record.recordMenuRepeat();
-    settleDeferredPresentFailure();
-    if (!prepareSettingsBackground()) return;
-    const back: u32 = if (framebuffer.db_enabled) (framebuffer.db_page + 1) % framebuffer.active_pages else 0;
+    if (background.len < buf_size) return;
+    const page_count = @max(framebuffer.active_pages, 1);
+    const back: u32 = if (framebuffer.db_enabled) (framebuffer.db_page + 1) % page_count else 0;
     if (back >= NUM_PAGES) return;
     if (!framebuffer.blit_thread.waitUntilPageAvailable(back)) return;
     const screenshot_pending = dev_screenshot.pending();
-    if (!recording) if (tryBeginSettingsFrame(back)) |frame| {
+    const tile: ?osd_plan.OsdTile = if (card) |c| c.tile else null;
+    if (!recording and hardware_allowed) if (tryBeginCardFrame(back, background[0..buf_size], background_key, tile, if (card) |c| c.key else 0, if (card) |c| c.patch else null)) |frame| {
         queueHardwareFrame(frame, back, screenshot_pending);
         framebuffer.db_page = back;
         return;
     };
-    @memcpy(framebuffer.pixel_bufs[back][0..], settings_view.backgroundBytes());
-    if (osd_plan.visibleOsdTile(activeOsdState())) |tile| settings_view.blendSettingsCard(back, tile);
+    @memcpy(framebuffer.pixel_bufs[back][0..], background[0..buf_size]);
+    if (card) |c| {
+        if (c.premultiplied) |pixels| {
+            const page = std.mem.bytesAsSlice(u32, framebuffer.pixel_bufs[back][0..]);
+            settings_view.blendPremultipliedCard(page, c.tile, pixels);
+        } else settings_view.blendSettingsCard(back, c.tile);
+    }
     if (recording) recorded = video_record.recordMenuPage(back);
     submitVideoBuffer(back, screenshot_pending);
 }
@@ -999,6 +1072,7 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
     pub const copyOverlayLayer = layers.copyOverlayLayer;
     /// Provides the original declaration for regression tests.
     pub const copyTileLayer = layers.copyTileLayer;
+    pub const copyTileRows = layers.copyTileRows;
     /// Provides the original declaration for regression tests.
     pub const core_frame = ModuleTestOwner.core_frame;
     /// Provides the original declaration for regression tests.
@@ -1053,6 +1127,11 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
     pub const coreDimensions = requests.coreDimensions;
     /// Provides the original declaration for regression tests.
     pub const settingsFrameRequest = requests.settingsFrameRequest;
+    /// Exposes the shared CPU card blend for panel-order tests.
+    pub const blendPremultipliedCard = settings_view.blendPremultipliedCard;
+    /// Exposes the straight-alpha layer conversion.
+    pub const unpremultiplyCard = settings_view.unpremultiplyCard;
+    pub const unpremultiplyCardScalar = settings_view.unpremultiplyCardScalar;
     /// Provides the original declaration for regression tests.
     pub const transitionFrameRequest = requests.transitionFrameRequest;
     /// Provides the original declaration for regression tests.

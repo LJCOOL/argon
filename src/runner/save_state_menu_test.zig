@@ -679,3 +679,332 @@ test "Save States scaled blit matches the per-pixel reference" {
         try std.testing.expectEqualSlices(u32, &expected, &actual);
     }
 }
+
+const cheats = @import("cheats/root.zig");
+
+const CheatCore = struct {
+    var state: [4]u8 = .{ 'L', 'I', 'V', 'E' };
+    var enabled: [2]bool = .{ false, false };
+
+    fn size() usize {
+        return state.len;
+    }
+    fn save(data: [*]u8, len: usize) bool {
+        if (len != state.len) return false;
+        @memcpy(data[0..len], &state);
+        return true;
+    }
+    fn loadState(data: [*]const u8, len: usize) bool {
+        if (len != state.len) return false;
+        @memcpy(&state, data[0..len]);
+        return true;
+    }
+    fn reset() callconv(.c) void {
+        enabled = .{ false, false };
+    }
+    fn set(idx: c_uint, enable: bool, _: [*c]const u8) callconv(.c) void {
+        if (idx < enabled.len) enabled[idx] = enable;
+    }
+};
+
+test "loading a state adopts its sidecar" {
+    if (builtin.os.tag != .linux) return error.SkipZigTest;
+    CheatCore.state = .{ 'L', 'I', 'V', 'E' };
+    CheatCore.enabled = .{ false, false };
+
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.createDirPath(std.testing.io, "Cheats");
+    try tmp.dir.createDirPath(std.testing.io, "slot");
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "Cheats/g.cht", .data = "cheats = 2\ncheat0_desc = \"A\"\ncheat0_code = \"11\"\ncheat1_desc = \"B\"\ncheat1_code = \"22\"\n" });
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "slot/state_00000000000000000001.state", .data = "NEW!" });
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "slot/state_00000000000000000001.cheats", .data = "B\n" });
+    var root_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const root_len = try tmp.dir.realPath(std.testing.io, &root_buf);
+    var rom_buf: [std.fs.max_path_bytes + 8]u8 = undefined;
+    const rom = try std.fmt.bufPrint(&rom_buf, "{s}/g.gb", .{root_buf[0..root_len]});
+    var slot_buf: [std.fs.max_path_bytes + 8]u8 = undefined;
+    const slot = try std.fmt.bufPrintZ(&slot_buf, "{s}/slot", .{root_buf[0..root_len]});
+
+    const fns = savestate.CoreFns{
+        .retro_serialize_size = CheatCore.size,
+        .retro_serialize = CheatCore.save,
+        .retro_unserialize = CheatCore.loadState,
+        .retro_cheat_reset = CheatCore.reset,
+        .retro_cheat_set = CheatCore.set,
+    };
+    var session = cheats.Session.init(std.testing.allocator, std.testing.io, &fns, "gambatte", rom, slot);
+    defer session.deinit();
+    try std.testing.expect(session.available());
+    session.toggle(0);
+
+    var menu = try Menu.open(std.testing.allocator, std.testing.io, slot, null);
+    defer menu.deinit(std.testing.allocator);
+    menu.cheats = &session;
+    menu.transition = .none;
+    const saved_index = for (menu.entries, 0..) |entry, i| {
+        if (entry == .saved) break i;
+    } else return error.TestUnexpectedResult;
+    menu.selected = saved_index;
+
+    try std.testing.expectEqual(Action.loaded, menu.handle(.load, &fns, std.testing.allocator));
+    try std.testing.expectEqualStrings("NEW!", &CheatCore.state);
+    try std.testing.expect(!session.isOn(0));
+    try std.testing.expect(session.isOn(1));
+    // Cheat B is the only one on, so it is packed into core slot 0.
+    try std.testing.expectEqual([2]bool{ true, false }, CheatCore.enabled);
+
+    const restore_cheats = try tmp.dir.readFileAlloc(std.testing.io, "slot/restore.cheats", std.testing.allocator, .limited(64));
+    defer std.testing.allocator.free(restore_cheats);
+    try std.testing.expectEqualStrings("A\n", restore_cheats);
+}
+
+test "saving a state from the menu writes the live cheat set" {
+    if (builtin.os.tag != .linux) return error.SkipZigTest;
+    CheatCore.state = .{ 'L', 'I', 'V', 'E' };
+
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.createDirPath(std.testing.io, "Cheats");
+    try tmp.dir.createDirPath(std.testing.io, "slot");
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "Cheats/g.cht", .data = "cheats = 1\ncheat0_desc = \"A\"\ncheat0_code = \"11\"\n" });
+    var root_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const root_len = try tmp.dir.realPath(std.testing.io, &root_buf);
+    var rom_buf: [std.fs.max_path_bytes + 8]u8 = undefined;
+    const rom = try std.fmt.bufPrint(&rom_buf, "{s}/g.gb", .{root_buf[0..root_len]});
+    var slot_buf: [std.fs.max_path_bytes + 8]u8 = undefined;
+    const slot = try std.fmt.bufPrintZ(&slot_buf, "{s}/slot", .{root_buf[0..root_len]});
+
+    const fns = savestate.CoreFns{
+        .retro_serialize_size = CheatCore.size,
+        .retro_serialize = CheatCore.save,
+        .retro_unserialize = CheatCore.loadState,
+        .retro_cheat_reset = CheatCore.reset,
+        .retro_cheat_set = CheatCore.set,
+    };
+    var session = cheats.Session.init(std.testing.allocator, std.testing.io, &fns, "gambatte", rom, slot);
+    defer session.deinit();
+    session.toggle(0);
+
+    var menu = try Menu.open(std.testing.allocator, std.testing.io, slot, null);
+    defer menu.deinit(std.testing.allocator);
+    menu.cheats = &session;
+    menu.transition = .none;
+    menu.selected = menu.pending_index.?;
+
+    try std.testing.expectEqual(Action.close, menu.handle(.save, &fns, std.testing.allocator));
+    const sidecar = try tmp.dir.readFileAlloc(std.testing.io, "slot/state_00000000000000000001.cheats", std.testing.allocator, .limited(64));
+    defer std.testing.allocator.free(sidecar);
+    try std.testing.expectEqualStrings("A\n", sidecar);
+}
+
+test "loading Restore adopts Restore's set and keeps the live set as Restore" {
+    if (builtin.os.tag != .linux) return error.SkipZigTest;
+    CheatCore.state = .{ 'L', 'I', 'V', 'E' };
+    CheatCore.enabled = .{ false, false };
+
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.createDirPath(std.testing.io, "Cheats");
+    try tmp.dir.createDirPath(std.testing.io, "slot");
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "Cheats/g.cht", .data = "cheats = 2\ncheat0_desc = \"A\"\ncheat0_code = \"11\"\ncheat1_desc = \"B\"\ncheat1_code = \"22\"\n" });
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "slot/restore.state", .data = "REST" });
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "slot/restore.cheats", .data = "B\n" });
+    var root_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const root_len = try tmp.dir.realPath(std.testing.io, &root_buf);
+    var rom_buf: [std.fs.max_path_bytes + 8]u8 = undefined;
+    const rom = try std.fmt.bufPrint(&rom_buf, "{s}/g.gb", .{root_buf[0..root_len]});
+    var slot_buf: [std.fs.max_path_bytes + 8]u8 = undefined;
+    const slot = try std.fmt.bufPrintZ(&slot_buf, "{s}/slot", .{root_buf[0..root_len]});
+
+    const fns = savestate.CoreFns{
+        .retro_serialize_size = CheatCore.size,
+        .retro_serialize = CheatCore.save,
+        .retro_unserialize = CheatCore.loadState,
+        .retro_cheat_reset = CheatCore.reset,
+        .retro_cheat_set = CheatCore.set,
+    };
+    var session = cheats.Session.init(std.testing.allocator, std.testing.io, &fns, "gambatte", rom, slot);
+    defer session.deinit();
+    session.toggle(0);
+
+    var menu = try Menu.open(std.testing.allocator, std.testing.io, slot, null);
+    defer menu.deinit(std.testing.allocator);
+    menu.cheats = &session;
+    menu.transition = .none;
+    try std.testing.expect(menu.entries[0] == .restore);
+    menu.selected = 0;
+
+    try std.testing.expectEqual(Action.loaded, menu.handle(.load, &fns, std.testing.allocator));
+    try std.testing.expectEqualStrings("REST", &CheatCore.state);
+    try std.testing.expect(!session.isOn(0));
+    try std.testing.expect(session.isOn(1));
+    // Cheat B is the only one on, so it is packed into core slot 0.
+    try std.testing.expectEqual([2]bool{ true, false }, CheatCore.enabled);
+    const restore_cheats = try tmp.dir.readFileAlloc(std.testing.io, "slot/restore.cheats", std.testing.allocator, .limited(64));
+    defer std.testing.allocator.free(restore_cheats);
+    try std.testing.expectEqualStrings("A\n", restore_cheats);
+}
+
+test "entries flag states with cheats" {
+    if (builtin.os.tag != .linux) return error.SkipZigTest;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "state_00000000000000000001.state", .data = "S" });
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "state_00000000000000000001.cheats", .data = "A\n" });
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "state_00000000000000000002.state", .data = "S" });
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "state_00000000000000000002.cheats", .data = "" });
+    var root_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const root_len = try tmp.dir.realPath(std.testing.io, &root_buf);
+    const slot = try std.testing.allocator.dupeZ(u8, root_buf[0..root_len]);
+    defer std.testing.allocator.free(slot);
+
+    var menu = try Menu.open(std.testing.allocator, std.testing.io, slot, null);
+    defer menu.deinit(std.testing.allocator);
+    // Pending first, then ids newest first: 2 (empty sidecar), 1 (one cheat).
+    try std.testing.expectEqual(@as(usize, 3), menu.entries.len);
+    try std.testing.expectEqualSlices(bool, &.{ false, false, true }, menu.has_cheats);
+}
+
+test "Save States draws a CHEATS pill on flagged cards including dimmed neighbours" {
+    var plain = try testMenu();
+    defer plain.deinit(std.testing.allocator);
+    var flagged = try testMenu();
+    defer flagged.deinit(std.testing.allocator);
+    flagged.has_cheats = try std.testing.allocator.alloc(bool, flagged.entries.len);
+    @memset(flagged.has_cheats, true);
+    plain.transition = .none;
+    flagged.transition = .none;
+    flagged.selected = 2;
+    plain.selected = 2;
+    const theme = Menu.Theme{ .background = 0xff101010, .foreground = 0xfff0f0f0, .accent = 0xffe94560 };
+    const count = @as(usize, device.config.screen_width) * device.config.screen_height;
+    const a = try std.testing.allocator.alloc(u32, count);
+    defer std.testing.allocator.free(a);
+    const b = try std.testing.allocator.alloc(u32, count);
+    defer std.testing.allocator.free(b);
+    plain.renderWithLayout(std.testing.allocator, a, 0, theme, .nintendo);
+    flagged.renderWithLayout(std.testing.allocator, b, 0, theme, .nintendo);
+    // The pill fills with the theme accent, so flagged cards add accent pixels.
+    try std.testing.expect(std.mem.count(u32, b, &.{theme.accent}) > std.mem.count(u32, a, &.{theme.accent}));
+    try std.testing.expect(std.mem.indexOfScalar(u32, b, 0xfff0b429) == null);
+}
+
+fn settledMenu() !Menu {
+    var menu = try testMenu();
+    menu.transition = .entry;
+    menu.transition_started_ns = 1_000;
+    return menu;
+}
+
+test "Save States idle menu needs no frame" {
+    var menu = try settledMenu();
+    defer menu.deinit(std.testing.allocator);
+    const settled: i64 = @intCast(1_000 + transition_duration_ns + 1_000);
+    try std.testing.expect(menu.needsFrame(settled));
+    menu.markRendered(settled);
+    try std.testing.expect(!menu.needsFrame(settled + 16_000_000));
+}
+
+test "Save States selection animation needs frames until settled" {
+    var menu = try settledMenu();
+    defer menu.deinit(std.testing.allocator);
+    const t0: u64 = 1_000 + transition_duration_ns + 1_000;
+    menu.selection_animation = .{ .from_position = 0.0, .started_ns = t0 };
+    menu.markRendered(@intCast(t0 + 1_000));
+    try std.testing.expect(menu.needsFrame(@intCast(t0 + 17_000_000)));
+    menu.markRendered(@intCast(t0 + selection_animation_duration_ns - 1));
+    try std.testing.expect(menu.needsFrame(@intCast(t0 + selection_animation_duration_ns + 1)));
+    // The settled frame is drawn once, then the menu goes idle.
+    menu.markRendered(@intCast(t0 + selection_animation_duration_ns + 1));
+    try std.testing.expect(!menu.needsFrame(@intCast(t0 + selection_animation_duration_ns + 17_000_000)));
+}
+
+test "Save States entry and loading transitions need every frame" {
+    var menu = try settledMenu();
+    defer menu.deinit(std.testing.allocator);
+    menu.markRendered(2_000);
+    try std.testing.expect(menu.needsFrame(3_000));
+    menu.markRendered(@intCast(1_000 + transition_duration_ns - 1));
+    try std.testing.expect(menu.needsFrame(@intCast(1_000 + transition_duration_ns + 1)));
+    menu.markRendered(@intCast(1_000 + transition_duration_ns + 1));
+    try std.testing.expect(!menu.needsFrame(@intCast(1_000 + transition_duration_ns + 2)));
+
+    menu.transition = .loading;
+    menu.transition_started_ns = 50_000_000;
+    menu.event_dirty = false;
+    menu.markRendered(50_000_001);
+    try std.testing.expect(menu.needsFrame(60_000_000));
+}
+
+test "Save States preview load needs one frame" {
+    var menu = try settledMenu();
+    defer menu.deinit(std.testing.allocator);
+    const now: i64 = @intCast(1_000 + transition_duration_ns + 1_000);
+    menu.preview_cards[4] = .{};
+    menu.markRendered(now);
+    try std.testing.expect(!menu.needsFrame(now + 16_000_000));
+    const pixels = try std.testing.allocator.alloc(u32, @as(usize, preview_width) * preview_height);
+    menu.preview_cards[4] = .{ .entry_index = 4, .pixels = pixels };
+    try std.testing.expect(menu.needsFrame(now + 16_000_000));
+    menu.markRendered(now + 16_000_000);
+    try std.testing.expect(!menu.needsFrame(now + 32_000_000));
+}
+
+test "Save States event needs a frame" {
+    var menu = try settledMenu();
+    defer menu.deinit(std.testing.allocator);
+    const now: i64 = @intCast(1_000 + transition_duration_ns + 1_000);
+    menu.markRendered(now);
+    try std.testing.expect(!menu.needsFrame(now));
+    var fns: savestate.CoreFns = undefined;
+    _ = menu.handle(.delete, &fns, std.testing.allocator);
+    try std.testing.expect(menu.needsFrame(now));
+    menu.markRendered(now);
+    try std.testing.expect(!menu.needsFrame(now));
+}
+
+test "Save States pending frame change and message expiry need a frame" {
+    var menu = try settledMenu();
+    defer menu.deinit(std.testing.allocator);
+    const now: i64 = @intCast(1_000 + transition_duration_ns + 1_000);
+    var pixels_a = [_]u8{0} ** 8;
+    var pixels_b = [_]u8{0} ** 8;
+    menu.pending_frame = .{ .width = 2, .height = 2, .format = .rgb565, .pixels = &pixels_a };
+    menu.markRendered(now);
+    try std.testing.expect(!menu.needsFrame(now + 1));
+    menu.pending_frame = .{ .width = 2, .height = 2, .format = .rgb565, .pixels = &pixels_b };
+    try std.testing.expect(menu.needsFrame(now + 1));
+    menu.markRendered(now + 1);
+
+    subject.TestAccess.setMessage(&menu, "Deleted");
+    menu.message_expiry_ns = @intCast(now + 100);
+    try std.testing.expect(menu.needsFrame(now + 2));
+    menu.markRendered(now + 2);
+    try std.testing.expect(!menu.needsFrame(now + 50));
+    try std.testing.expect(menu.needsFrame(now + 200));
+}
+
+test "Save States shouldRender honours forcing and a failed present retries" {
+    var menu = try settledMenu();
+    defer menu.deinit(std.testing.allocator);
+    const now: i64 = @intCast(1_000 + transition_duration_ns + 1_000);
+    try std.testing.expect(menu.shouldRender(now, false));
+    // A failed present must not mark the frame as drawn.
+    menu.finishFrame(now, false);
+    try std.testing.expect(menu.shouldRender(now + 16_000_000, false));
+    menu.finishFrame(now + 16_000_000, true);
+    try std.testing.expect(!menu.shouldRender(now + 32_000_000, false));
+    try std.testing.expect(menu.shouldRender(now + 32_000_000, true));
+}
+
+test "Save States failed present keeps a forced redraw owed" {
+    var menu = try settledMenu();
+    defer menu.deinit(std.testing.allocator);
+    const now: i64 = @intCast(1_000 + transition_duration_ns + 1_000);
+    menu.markRendered(now);
+    try std.testing.expect(!menu.shouldRender(now + 1, false));
+    menu.finishFrame(now + 1, false);
+    try std.testing.expect(menu.shouldRender(now + 2, false));
+}
+

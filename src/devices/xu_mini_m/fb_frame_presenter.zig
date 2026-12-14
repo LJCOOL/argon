@@ -176,6 +176,7 @@ fn freeLayers() void {
 
 /// Releases staging, the layers and the display.
 pub fn deinit() void {
+    forgetContent();
     freeLayers();
     if (staging) |buffer| std.heap.page_allocator.free(buffer);
     staging = null;
@@ -202,15 +203,47 @@ pub fn setIo(io: std.Io) void {
     _ = io;
 }
 
-/// Computes OSD layer geometry from screen width and scale without allocating.
+/// Computes OSD layer geometry from screen width and scale without allocating; the cheats card (444 rows
+/// at scale 2) is the tallest.
 pub fn osdLayerDimensions(screen_width: u32, ui_scale: u8) struct { stride_bytes: u32, height: u32, bytes: u32 } {
     const stride_bytes = screen_width * 4;
-    const height = @max(@as(u32, 312), @as(u32, ui_scale) * 156);
+    const height = @max(@as(u32, 444), @as(u32, ui_scale) * 222);
     return .{ .stride_bytes = stride_bytes, .height = height, .bytes = stride_bytes * height };
+}
+
+// Content keys let the runner skip rewriting staging or a layer that still holds what it wrote last.
+// Zero means unknown; handing out writable bytes drops the key.
+var staging_key: u32 = 0;
+var layer_keys: std.EnumArray(Layer, u32) = .initFill(0);
+
+fn forgetContent() void {
+    staging_key = 0;
+    layer_keys = .initFill(0);
+}
+
+/// Reports whether staging still holds the content marked with nonzero `key`.
+pub fn stagingHolds(key: u32) bool {
+    return key != 0 and staging_key == key;
+}
+
+/// Records the key of the content just written to staging.
+pub fn markStaging(key: u32) void {
+    staging_key = key;
+}
+
+/// Reports whether a layer still holds the content marked with nonzero `key`.
+pub fn layerHolds(layer: Layer, key: u32) bool {
+    return key != 0 and layer_keys.get(layer) == key;
+}
+
+/// Records the key of the content just written to a layer.
+pub fn markLayer(layer: Layer, key: u32) void {
+    layer_keys.set(layer, key);
 }
 
 /// Returns the layer's memory for the runner to fill while it holds a frame, or null before `init`.
 pub fn layerBytes(layer: Layer) ?[]u8 {
+    markLayer(layer, 0);
     return std.mem.sliceAsBytes(layers.get(layer) orelse return null);
 }
 
@@ -228,12 +261,14 @@ pub fn stagingStrideBytes(width: u32) ?u32 {
 /// Returns the staging pixels, or null when unallocated.
 pub fn stagingPixels(held: *Frame) ?[]u32 {
     _ = held;
+    markStaging(0);
     return staging;
 }
 
 /// Copies one complete logical ARGB8888 image into staging and returns success.
 pub fn stageFullFrame(held: *Frame, pixels: []const u8) bool {
     _ = held;
+    markStaging(0);
     const buffer = staging orelse return false;
     if (pixels.len < PIXELS * 4) return false;
     @memcpy(std.mem.sliceAsBytes(buffer), pixels[0 .. PIXELS * 4]);

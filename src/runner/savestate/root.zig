@@ -21,5 +21,17 @@ pub const Overlay = save_state_overlay.Overlay;
 /// Serializes state and optionally writes.
 pub const saveAndDiscard = savestate.saveAndDiscard;
 
+/// Writes bytes to a path atomically (temp file, fsync, rename).
+pub const writeBytesAtomically = savestate.writeBytesAtomically;
+
 /// Writes SRAM bytes to storage.
 pub const writeSram = savestate.writeSram;
+
+/// Serializes state to a path together with its cheat sidecar.
+pub const saveWithSidecar = savestate.saveWithSidecar;
+
+/// Maps a state path to its cheat sidecar path.
+pub const sidecarPath = savestate.sidecarPath;
+
+/// Serializes the live game into the Restore slot with its cheat sidecar.
+pub const writeRestoreSlot = savestate.writeRestoreSlot;
