@@ -13,7 +13,7 @@ test "scanSystems: discovers .system folders only, sorted by tag" {
     try std.Io.Dir.createDirPath(tmp.dir, std.testing.io, "SNES.system");
     try std.Io.Dir.writeFile(tmp.dir, std.testing.io, .{
         .sub_path = "SNES.system/system.toml",
-        .data = "name = \"SNES\"\ncore = \"snes9x2005_plus\"\nextensions = [\".sfc\"]\ntouch_controls = true\nn64_control_layouts = true\n",
+        .data = "name = \"SNES\"\ncore = \"snes9x2005_plus\"\nextensions = [\".sfc\"]\ntouch_controls = true\nn64_control_layouts = true\nanalog_sticks = true\n",
     });
     try std.Io.Dir.createDirPath(tmp.dir, std.testing.io, "GB.system");
     try std.Io.Dir.writeFile(tmp.dir, std.testing.io, .{
@@ -39,6 +39,8 @@ test "scanSystems: discovers .system folders only, sorted by tag" {
     try std.testing.expect(systems[1].touch_controls);
     try std.testing.expect(!systems[0].n64_control_layouts);
     try std.testing.expect(systems[1].n64_control_layouts);
+    try std.testing.expect(!systems[0].analog_sticks);
+    try std.testing.expect(systems[1].analog_sticks);
 }
 
 test "scanSystems resolves overlays from files at the device resolution" {

@@ -4,6 +4,7 @@ const std = @import("std");
 const linux = std.os.linux;
 const IOCTL = linux.IOCTL;
 const translate = @import("input_translate.zig");
+const sticks = @import("sticks.zig");
 
 /// Requests a device name of up to 256 bytes.
 pub const EVIOCGNAME_256: u32 = IOCTL.IOR('E', 0x06, [256]u8);
@@ -37,8 +38,8 @@ pub fn findByName(name: []const u8, path_buf: *[32]u8) ?[:0]const u8 {
     return null;
 }
 
-/// Reads a source's held keys and, for the gamepad, its hat and trigger axes; null when the keys cannot be read.
-pub fn readState(fd: i32, source: translate.Source) ?translate.SourceState {
+/// Reads a source's held keys and, for the gamepad, its hat, trigger and `layout` stick axes; null when the keys cannot be read.
+pub fn readState(fd: i32, source: translate.Source, layout: ?sticks.Layout) ?translate.SourceState {
     var state: translate.SourceState = .{};
     if (!ok(linux.ioctl(fd, EVIOCGKEY_96, @intFromPtr(&state.keys)))) return null;
     if (source != .player) return state;
@@ -52,7 +53,17 @@ pub fn readState(fd: i32, source: translate.Source) ?translate.SourceState {
         var info: [6]i32 = @splat(0);
         if (ok(linux.ioctl(fd, eviocgabs(axis[0]), @intFromPtr(&info)))) axis[1].* = info[0];
     }
+    if (layout) |l| {
+        for (l.axes(), &state.sticks) |axis, *out| out.* = readAxis(fd, axis.code) orelse .{};
+    }
     return state;
+}
+
+/// Reads one axis's value and range; null when the ioctl fails.
+pub fn readAxis(fd: i32, code: u16) ?sticks.AxisState {
+    var info: [6]i32 = @splat(0);
+    if (!ok(linux.ioctl(fd, eviocgabs(@intCast(code)), @intFromPtr(&info)))) return null;
+    return .{ .value = info[0], .range = .{ .min = info[1], .max = info[2] } };
 }
 
 /// Reads the switch-state bitmap; null when the ioctl fails.

@@ -58,6 +58,19 @@ comptime {
     output_contract.requireAll(Presenter, PresenterLease, PresenterSubmitInfo, PresenterCompletion, FramePresenter, AudioSink, DisplayMemory);
 }
 
+/// Re-exports both sticks' direction codes.
+pub const StickKeys = Config.StickKeys;
+/// Re-exports both sticks' scaled positions.
+pub const StickPositions = Config.StickPositions;
+/// Simulated stick positions for host tests; null means the gamepad is unreadable.
+pub var test_sticks: ?StickPositions = null;
+/// Returns the simulated stick positions.
+pub fn readSticks() ?StickPositions {
+    return test_sticks;
+}
+/// Has no gamepad to release.
+pub fn closeSticks() void {}
+
 /// Re-exports configuration shape for host tests.
 pub const DeviceConfig = Config.DeviceConfig;
 
@@ -97,6 +110,10 @@ pub const config = DeviceConfig{
     .KEY_SELECT = 97,
     .KEY_START = 28,
     .KEY_POWER = 116,
+    .stick_keys = .{
+        .left = .{ .up = 736, .down = 737, .left = 738, .right = 739 },
+        .right = .{ .up = 740, .down = 741, .left = 742, .right = 743 },
+    },
 };
 
 /// Identifies the host-test SD-card root.

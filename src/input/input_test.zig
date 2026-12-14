@@ -874,3 +874,26 @@ test "record chord keeps L1 consumed until release even after Menu goes up" {
     const again = processLauncherEvent(testEvent(K.KEY_L, EV_KEY_DOWN), up.state, 115, 114, K.KEY_MENU, K.KEY_Y, K.KEY_L, true);
     try std.testing.expect(again.decision.dispatch);
 }
+
+test "drainLauncherEvents dispatches right stick down as KEY_DOWN" {
+    const stick_down = device.config.stick_keys.?.right.down;
+    const events = [_]InputEvent{ testEvent(stick_down, 1), testEvent(stick_down, 0) };
+    var spy = DrainSpy{ .events = &events };
+    const ops = LauncherDrainOps{
+        .context = &spy,
+        .poll = drainSpyPoll,
+        .read = drainSpyRead,
+        .on_key_event = drainSpyKey,
+        .on_brightness = drainSpyBrightness,
+        .on_volume = drainSpyVolume,
+        .on_input_lost = drainSpyInputLost,
+        .on_input_resync = drainSpyInputResync,
+        .on_dispatch = drainSpyDispatch,
+    };
+    const pressed = drainLauncherEvents(&ops, .{}, 2000);
+    try std.testing.expectEqual(device.config.KEY_DOWN, spy.dispatched[0].code);
+    // The key tracker that drives hold-to-scroll sees the d-pad key for both the press and the release.
+    _ = drainLauncherEvents(&ops, pressed.state, 2000);
+    try std.testing.expectEqual(TraceEntry{ .kind = .key, .code = device.config.KEY_DOWN, .delta = 1 }, spy.trace[0]);
+    try std.testing.expectEqual(TraceEntry{ .kind = .key, .code = device.config.KEY_DOWN, .delta = 0 }, spy.trace[spy.trace_len - 1]);
+}

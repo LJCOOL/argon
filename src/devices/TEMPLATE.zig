@@ -59,6 +59,8 @@ pub const config = Config.DeviceConfig{
     .KEY_SELECT = ???,
     .KEY_START = ???,
     .KEY_POWER = ???,
+    // Set to the codes the input merger emits for stick pushes when the device has analog sticks.
+    .stick_keys = null,
 };
 
 

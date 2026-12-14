@@ -114,16 +114,7 @@ pub const InputRuntime = struct {
             const ioctl_result = linux.ioctl(self.in_fd, EVIOCGKEY, @intFromPtr(&bitmap));
             const ioctl_signed: isize = @bitCast(ioctl_result);
             if (ioctl_signed >= 0) {
-                const keys = input_mod.stateFromKeyBitmap(
-                    bitmap,
-                    buttons.keycode(.menu),
-                    buttons.keycode(.up),
-                    buttons.keycode(.right),
-                    buttons.keycode(.down),
-                    buttons.keycode(.left),
-                );
-                self.restoreKeyState(keys);
-                self.event_state = .{ .menu_held = keys.menu_held };
+                self.restoreFromBitmap(bitmap);
                 return self.event_state;
             }
             const err: linux.E = @enumFromInt(-ioctl_signed);
@@ -132,6 +123,25 @@ pub const InputRuntime = struct {
         self.resetTransientState();
         self.event_state = .{};
         return self.event_state;
+    }
+
+    /// Restores the held Menu key and directions, including sticks, from an evdev key bitmap.
+    pub fn restoreFromBitmap(self: *InputRuntime, bitmap: [input_mod.EVIOCGKEY_BITMAP_BYTES]u8) void {
+        var keys = input_mod.stateFromKeyBitmap(
+            bitmap,
+            buttons.keycode(.menu),
+            buttons.keycode(.up),
+            buttons.keycode(.right),
+            buttons.keycode(.down),
+            buttons.keycode(.left),
+        );
+        const nav = input_mod.StickNav.fromBitmap(bitmap);
+        keys.key_up_held = nav.isHeld(.up, input_mod.menu_sticks);
+        keys.key_right_held = nav.isHeld(.right, input_mod.menu_sticks);
+        keys.key_down_held = nav.isHeld(.down, input_mod.menu_sticks);
+        keys.key_left_held = nav.isHeld(.left, input_mod.menu_sticks);
+        self.restoreKeyState(keys);
+        self.event_state = .{ .menu_held = keys.menu_held, .nav = nav };
     }
 
     /// Dispatches all due deterministic repeats through the normal input policy.

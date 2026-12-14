@@ -1233,3 +1233,285 @@ test "menu+L1 toggles recording while the save state menu is open" {
     try std.testing.expect(h.st.save_state_menu_active);
     try std.testing.expectEqual(@as(usize, 0), h.st.save_state_menu_event_count);
 }
+
+const stick_keys = device.config.stick_keys.?;
+const DIRECTION_BITS = joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_UP) | joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_DOWN) |
+    joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_LEFT) | joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_RIGHT);
+const UP_BIT = joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_UP);
+const DOWN_BIT = joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_DOWN);
+
+test "left stick sets the d-pad in games" {
+    var h: ChordHarness = undefined;
+    h.st = .{};
+    try h.begin();
+    defer h.end();
+
+    try h.feed(&.{chordKey(stick_keys.left.up, EV_KEY_DOWN)});
+    try std.testing.expectEqual(UP_BIT, h.st.button_state);
+    try h.feed(&.{chordKey(stick_keys.left.up, EV_KEY_UP)});
+    try std.testing.expectEqual(@as(u32, 0), h.st.button_state);
+}
+
+test "right stick does nothing in games but counts as activity" {
+    var h: ChordHarness = undefined;
+    h.st = .{};
+    try h.begin();
+    defer h.end();
+
+    try h.feed(&.{chordKey(stick_keys.right.up, EV_KEY_DOWN)});
+    try std.testing.expectEqual(@as(u32, 0), h.st.button_state);
+    try std.testing.expect(subject.consumeAnyEventSeen(&h.st));
+}
+
+test "playstation games get no d-pad presses from either stick" {
+    var h: ChordHarness = undefined;
+    h.st = .{ .analog_sticks = true };
+    try h.begin();
+    defer h.end();
+
+    try h.feed(&.{ chordKey(stick_keys.left.up, EV_KEY_DOWN), chordKey(stick_keys.right.up, EV_KEY_DOWN) });
+    try std.testing.expectEqual(@as(u32, 0), h.st.button_state);
+    try h.feed(&.{chordKey(device.config.KEY_DOWN, EV_KEY_DOWN)});
+    try std.testing.expectEqual(DOWN_BIT, h.st.button_state);
+}
+
+test "both sticks move the save state menu" {
+    for ([_]bool{ false, true }) |analog| {
+        var h: ChordHarness = undefined;
+        h.st = .{ .analog_sticks = analog };
+        try h.begin();
+        defer h.end();
+        subject.setSaveStateMenuActive(&h.st, true);
+
+        try h.feed(&.{ chordKey(stick_keys.left.left, EV_KEY_DOWN), chordKey(stick_keys.left.left, EV_KEY_UP) });
+        try h.feed(&.{ chordKey(stick_keys.right.right, EV_KEY_DOWN), chordKey(stick_keys.right.right, EV_KEY_UP) });
+        try std.testing.expectEqual(subject.SaveStateMenuEvent.left, subject.consumeSaveStateMenuEvent(&h.st).?);
+        try std.testing.expectEqual(subject.SaveStateMenuEvent.right, subject.consumeSaveStateMenuEvent(&h.st).?);
+        try std.testing.expectEqual(null, subject.consumeSaveStateMenuEvent(&h.st));
+    }
+}
+
+test "right stick sets direction bits while settings are open" {
+    var h: ChordHarness = undefined;
+    h.st = .{ .analog_sticks = true };
+    try h.begin();
+    defer h.end();
+
+    subject.setSettingsOpen(&h.st, true);
+    try h.feed(&.{chordKey(stick_keys.right.down, EV_KEY_DOWN)});
+    try std.testing.expectEqual(DOWN_BIT, h.st.button_state);
+    try h.feed(&.{chordKey(stick_keys.right.down, EV_KEY_UP)});
+    try std.testing.expectEqual(@as(u32, 0), h.st.button_state);
+}
+
+test "a right stick held as settings close leaves no direction pressed" {
+    var h: ChordHarness = undefined;
+    h.st = .{};
+    try h.begin();
+    defer h.end();
+
+    subject.setSettingsOpen(&h.st, true);
+    try h.feed(&.{ chordKey(stick_keys.right.down, EV_KEY_DOWN), chordKey(device.config.KEY_A, EV_KEY_DOWN) });
+    subject.setSettingsOpen(&h.st, false);
+    // Only the directions are recomputed; the held button is untouched.
+    try std.testing.expectEqual(joypadBit(libretro.RETRO_DEVICE_ID_JOYPAD_A), h.st.button_state);
+    try h.feed(&.{ chordKey(stick_keys.right.down, EV_KEY_UP), chordKey(device.config.KEY_DOWN, EV_KEY_DOWN) });
+    try std.testing.expectEqual(DOWN_BIT, h.st.button_state & DIRECTION_BITS);
+}
+
+test "a left stick held as settings close stays pressed in games, but not on PlayStation" {
+    for ([_]bool{ false, true }) |analog| {
+        var h: ChordHarness = undefined;
+        h.st = .{ .analog_sticks = analog };
+        try h.begin();
+        defer h.end();
+
+        subject.setSettingsOpen(&h.st, true);
+        try h.feed(&.{chordKey(stick_keys.left.up, EV_KEY_DOWN)});
+        subject.setSettingsOpen(&h.st, false);
+        try std.testing.expectEqual(if (analog) @as(u32, 0) else UP_BIT, h.st.button_state);
+        try h.feed(&.{chordKey(stick_keys.left.up, EV_KEY_UP)});
+        try std.testing.expectEqual(@as(u32, 0), h.st.button_state);
+    }
+}
+
+test "a right stick released after the save state menu closes does not block the next d-pad press" {
+    var h: ChordHarness = undefined;
+    h.st = .{};
+    try h.begin();
+    defer h.end();
+
+    subject.setSaveStateMenuActive(&h.st, true);
+    try h.feed(&.{chordKey(stick_keys.right.down, EV_KEY_DOWN)});
+    subject.setSaveStateMenuActive(&h.st, false);
+    try std.testing.expectEqual(@as(u32, 0), h.st.button_state);
+    try h.feed(&.{ chordKey(stick_keys.right.down, EV_KEY_UP), chordKey(device.config.KEY_DOWN, EV_KEY_DOWN) });
+    try std.testing.expectEqual(DOWN_BIT, h.st.button_state);
+}
+
+test "a left stick held as the save state menu closes waits for its release" {
+    var h: ChordHarness = undefined;
+    h.st = .{};
+    try h.begin();
+    defer h.end();
+
+    subject.setSaveStateMenuActive(&h.st, true);
+    try h.feed(&.{chordKey(stick_keys.left.up, EV_KEY_DOWN)});
+    subject.setSaveStateMenuActive(&h.st, false);
+    // Opening and closing settings must not revive the suppressed direction.
+    subject.setSettingsOpen(&h.st, true);
+    subject.setSettingsOpen(&h.st, false);
+    try std.testing.expectEqual(@as(u32, 0), h.st.button_state);
+    try h.feed(&.{ chordKey(stick_keys.left.up, EV_KEY_UP), chordKey(stick_keys.left.up, EV_KEY_DOWN) });
+    try std.testing.expectEqual(UP_BIT, h.st.button_state);
+}
+
+test "a stick flickering at the edge of the dead zone is not activity" {
+    var h: ChordHarness = undefined;
+    h.st = .{ .analog_sticks = true };
+    try h.begin();
+    defer h.end();
+    defer device.test_sticks = null;
+
+    for ([_]i16{ 3932, 0, 3950, 0 }) |x| {
+        device.test_sticks = .{ .left_x = x };
+        inputPollCallback();
+        try std.testing.expect(!subject.consumeAnyEventSeen(&h.st));
+    }
+}
+
+test "lost events release a stick that is no longer held" {
+    var h: ChordHarness = undefined;
+    h.st = .{};
+    try h.begin();
+    defer h.end();
+
+    try h.feed(&.{chordKey(stick_keys.left.right, EV_KEY_DOWN)});
+    try std.testing.expect(h.st.button_state != 0);
+    // The pipe has no key bitmap to re-read, which counts as nothing held.
+    const dropped: InputEvent = .{ .time_sec = 1, .time_usec = 0, .type = 0, .code = 3, .value = 0 };
+    const bytes = std.mem.asBytes(&dropped);
+    try std.testing.expectEqual(@as(isize, bytes.len), std.c.write(h.fds[1], bytes, bytes.len));
+    inputPollCallback();
+    try std.testing.expectEqual(@as(u32, 0), h.st.button_state);
+    try h.feed(&.{ chordKey(device.config.KEY_RIGHT, EV_KEY_DOWN), chordKey(device.config.KEY_RIGHT, EV_KEY_UP) });
+    try std.testing.expectEqual(@as(u32, 0), h.st.button_state);
+}
+
+test "n64 stick layout accepts the left stick" {
+    var h: ChordHarness = undefined;
+    h.st = .{ .n64_control_layouts_enabled = true };
+    try h.begin();
+    defer h.end();
+
+    try h.feed(&.{chordKey(stick_keys.left.right, EV_KEY_DOWN)});
+    try std.testing.expectEqual(@as(i16, 0x7fff), inputStateCallback(0, libretro.RETRO_DEVICE_ANALOG, libretro.RETRO_DEVICE_INDEX_ANALOG_LEFT, libretro.RETRO_DEVICE_ID_ANALOG_X));
+}
+
+test "ds stylus moves with the left stick" {
+    var h: ChordHarness = undefined;
+    h.st = .{ .touch_controls_enabled = true };
+    try h.begin();
+    defer h.end();
+
+    try h.feed(&.{ chordKey(device.config.KEY_L2, EV_KEY_DOWN), chordKey(stick_keys.left.right, EV_KEY_DOWN) });
+    try std.testing.expectEqual(@as(u8, 130), h.st.stylus_x);
+}
+
+fn analogAxis(index: c_uint, id: c_uint) i16 {
+    return inputStateCallback(0, libretro.RETRO_DEVICE_ANALOG, index, id);
+}
+
+const LEFT = libretro.RETRO_DEVICE_INDEX_ANALOG_LEFT;
+const RIGHT = libretro.RETRO_DEVICE_INDEX_ANALOG_RIGHT;
+const AXIS_X = libretro.RETRO_DEVICE_ID_ANALOG_X;
+const AXIS_Y = libretro.RETRO_DEVICE_ID_ANALOG_Y;
+
+fn expectPositions(left_x: i16, left_y: i16, right_x: i16, right_y: i16) !void {
+    try std.testing.expectEqual([4]i16{ left_x, left_y, right_x, right_y }, [4]i16{
+        analogAxis(LEFT, AXIS_X), analogAxis(LEFT, AXIS_Y), analogAxis(RIGHT, AXIS_X), analogAxis(RIGHT, AXIS_Y),
+    });
+}
+
+test "analog needs both the system and the device" {
+    try std.testing.expect(subject.wantsAnalog(true, stick_keys));
+    try std.testing.expect(!subject.wantsAnalog(true, null));
+    try std.testing.expect(!subject.wantsAnalog(false, stick_keys));
+}
+
+test "analog callback returns stick positions" {
+    var h: ChordHarness = undefined;
+    h.st = .{ .analog_sticks = true };
+    try h.begin();
+    defer h.end();
+    device.test_sticks = .{ .left_x = 100, .left_y = -200, .right_x = 300, .right_y = -400 };
+    defer device.test_sticks = null;
+
+    inputPollCallback();
+    try expectPositions(100, -200, 300, -400);
+    try std.testing.expectEqual(@as(i16, 0), analogAxis(2, AXIS_X));
+    try std.testing.expectEqual(@as(i16, 0), analogAxis(LEFT, 2));
+}
+
+test "positions read as centred while a menu is open" {
+    var h: ChordHarness = undefined;
+    h.st = .{ .analog_sticks = true };
+    try h.begin();
+    defer h.end();
+    device.test_sticks = .{ .left_x = 30000 };
+    defer device.test_sticks = null;
+    inputPollCallback();
+
+    subject.setSettingsOpen(&h.st, true);
+    try expectPositions(0, 0, 0, 0);
+    subject.setSettingsOpen(&h.st, false);
+    try expectPositions(30000, 0, 0, 0);
+    subject.setSaveStateMenuActive(&h.st, true);
+    try expectPositions(0, 0, 0, 0);
+}
+
+test "positions read as centred without analog_sticks" {
+    var h: ChordHarness = undefined;
+    h.st = .{};
+    try h.begin();
+    defer h.end();
+    device.test_sticks = .{ .left_x = 30000 };
+    defer device.test_sticks = null;
+
+    inputPollCallback();
+    try expectPositions(0, 0, 0, 0);
+    try std.testing.expect(!subject.consumeAnyEventSeen(&h.st));
+}
+
+test "positions read as centred when the gamepad is unreadable" {
+    var h: ChordHarness = undefined;
+    h.st = .{ .analog_sticks = true };
+    try h.begin();
+    defer h.end();
+    device.test_sticks = .{ .left_x = 30000 };
+    inputPollCallback();
+    device.test_sticks = null;
+
+    inputPollCallback();
+    try expectPositions(0, 0, 0, 0);
+}
+
+test "moving a stick counts as activity; a still one does not" {
+    var h: ChordHarness = undefined;
+    h.st = .{ .analog_sticks = true };
+    try h.begin();
+    defer h.end();
+    defer device.test_sticks = null;
+
+    device.test_sticks = .{ .right_x = 8000 };
+    inputPollCallback();
+    try std.testing.expect(subject.consumeAnyEventSeen(&h.st));
+    inputPollCallback();
+    try std.testing.expect(!subject.consumeAnyEventSeen(&h.st));
+    device.test_sticks = .{ .right_x = 8000 + 4095 };
+    inputPollCallback();
+    try std.testing.expect(!subject.consumeAnyEventSeen(&h.st));
+    device.test_sticks = .{ .right_x = 8000 + 4096 };
+    inputPollCallback();
+    try std.testing.expect(subject.consumeAnyEventSeen(&h.st));
+}

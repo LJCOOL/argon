@@ -590,6 +590,12 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
         .step = .{ "input-tests", "Run launcher input host tests" },
     });
 
+    _ = addTest(b, test_step, optimize, .{
+        .root = "src/input/stick_nav_test.zig",
+        .imports = &.{.{ .name = "device", .module = test_dev_mod }},
+        .step = .{ "stick-nav-tests", "Run stick navigation host tests" },
+    });
+
     _ = addTest(b, test_step, optimize, .{ .root = "src/runner/signal_test.zig", .libc = true });
 
     _ = addTest(b, test_step, optimize, .{

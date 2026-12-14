@@ -8,6 +8,11 @@ pub const Capabilities = ConfigType.Capabilities;
 /// Re-exports the compile-time device configuration shape.
 pub const DeviceConfig = ConfigType.DeviceConfig;
 
+/// Re-exports both sticks' direction codes.
+pub const StickKeys = ConfigType.StickKeys;
+/// Re-exports both sticks' scaled positions.
+pub const StickPositions = ConfigType.StickPositions;
+
 /// Selects values for the active target.
 pub const config: DeviceConfig = switch (build_ops.device) {
     .flip => @import("flip.zig").config,
@@ -25,6 +30,15 @@ pub const display = @import("display/display.zig");
 pub const device_display = display.Display(config.panel_orientation);
 /// Returns the device's hardware rotator, or null when the display copies on the CPU.
 pub const displayRotator = _hw.displayRotator;
+/// Reads the analog sticks' current positions; null without sticks or when the gamepad is unreadable.
+pub fn readSticks() ?StickPositions {
+    if (comptime @hasDecl(_hw, "readSticks")) return _hw.readSticks();
+    return null;
+}
+/// Releases the gamepad that `readSticks` opened; no-op without one.
+pub fn closeSticks() void {
+    if (comptime @hasDecl(_hw, "closeSticks")) _hw.closeSticks();
+}
 /// Opens the configured framebuffer as this device's display.
 pub fn openDisplay() display.Error!device_display {
     if (sharedScreen()) |screen| return device_display.openFb(screen, displayRotator());

@@ -5,6 +5,7 @@ const linux = std.os.linux;
 const log = @import("log");
 const translate = @import("input_translate.zig");
 const evdev = @import("evdev.zig");
+const sticks = @import("sticks.zig");
 const uinput = @import("uinput.zig");
 
 /// Names the merged device's published path.
@@ -18,6 +19,7 @@ const source_poll_ms = 100;
 const rescan_ms = 1000;
 const logged_key_limit = 32;
 const logged_volume_limit = 16;
+const logged_stick_limit = 24;
 
 /// Mirrors `struct input_event` on the running kernel.
 const RawEvent = extern struct {
@@ -36,6 +38,9 @@ var source_fds: [sources.len]i32 = @splat(-1);
 var translator: translate.Translator = undefined;
 var keys_logged: u32 = 0;
 var volume_logged: u32 = 0;
+var stick_logged: u32 = 0;
+var stick_states: [4]sticks.AxisState = @splat(.{});
+var stick_dirs: [4]i2 = @splat(0);
 
 /// Looks up an evdev device path by name.
 pub const LookupFn = *const fn ([]const u8, *[32]u8) ?[:0]const u8;
@@ -120,13 +125,18 @@ fn openSource(source: translate.Source) bool {
     source_fds[s] = @intCast(rc);
     logSource(source, "at ", path);
     resyncSource(source);
+    if (source == .player) logStickRanges();
     return true;
 }
 
 fn resyncSource(source: translate.Source) void {
     const fd = source_fds[@intFromEnum(source)];
     // A lost or unreadable source counts as nothing held, so no key stays stuck.
-    const state = if (fd >= 0) evdev.readState(fd, source) orelse translate.SourceState{} else translate.SourceState{};
+    const state = if (fd >= 0) evdev.readState(fd, source, translator.layout.sticks) orelse translate.SourceState{} else translate.SourceState{};
+    if (source == .player) {
+        stick_states = state.sticks;
+        stick_dirs = @splat(0);
+    }
     var out: translate.Output = .{};
     translator.resync(source, state, &out);
     send(&out);
@@ -186,6 +196,7 @@ fn drain(source: translate.Source, fd: i32) void {
     var out: translate.Output = .{};
     for (events[0..n]) |e| {
         logVolumeSource(source, e);
+        logStickPush(source, e);
         translator.feed(source, .{ .type = e.type, .code = e.code, .value = e.value }, &out);
     }
     send(&out);
@@ -195,7 +206,7 @@ fn drain(source: translate.Source, fd: i32) void {
 fn send(out: *const translate.Output) void {
     const events = out.slice();
     if (events.len == 0) return;
-    var raw: [32]RawEvent = undefined;
+    var raw: [translate.Output.max_events]RawEvent = undefined;
     for (events, 0..) |e, i| {
         raw[i] = .{ .sec = 0, .usec = 0, .type = e.type, .code = e.code, .value = e.value };
         if (e.type == 1 and keys_logged < logged_key_limit) {
@@ -213,6 +224,31 @@ fn logVolumeSource(source: translate.Source, e: RawEvent) void {
     volume_logged += 1;
     var msg: [80]u8 = undefined;
     log.info(std.fmt.bufPrint(&msg, "input: volume {d} {d} from {s}", .{ e.code, e.value, sourceName(source) }) catch "input: volume");
+}
+
+// Records each stick axis's resting value and limits, which the device tree does not document.
+fn logStickRanges() void {
+    const layout = translator.layout.sticks orelse return;
+    for (layout.axes(), stick_states) |axis, state| {
+        var msg: [96]u8 = undefined;
+        log.info(std.fmt.bufPrint(&msg, "input: stick axis {d} value {d} range {d}..{d}", .{ axis.code, state.value, state.range.min, state.range.max }) catch "input: stick axis");
+    }
+}
+
+// Records the raw value of the first pushes past half travel, so a reversed axis shows in the log.
+fn logStickPush(source: translate.Source, e: RawEvent) void {
+    if (source != .player or e.type != 3 or stick_logged >= logged_stick_limit) return;
+    const layout = translator.layout.sticks orelse return;
+    for (layout.axes(), stick_states, &stick_dirs) |axis, state, *dir| {
+        if (axis.code != e.code) continue;
+        const now = sticks.direction(sticks.scale(.{ .value = e.value, .range = state.range }, false), dir.*);
+        if (now == dir.*) return;
+        dir.* = now;
+        if (now == 0) return;
+        stick_logged += 1;
+        var msg: [64]u8 = undefined;
+        log.info(std.fmt.bufPrint(&msg, "input: stick axis {d} value {d}", .{ e.code, e.value }) catch "input: stick axis");
+    }
 }
 
 fn logSource(source: translate.Source, what: []const u8, path: []const u8) void {

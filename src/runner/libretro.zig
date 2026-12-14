@@ -61,6 +61,17 @@ pub const RETRO_DEVICE_NONE: c_uint = 0;
 pub const RETRO_DEVICE_JOYPAD: c_uint = 1;
 /// Identifies the analog stick input device.
 pub const RETRO_DEVICE_ANALOG: c_uint = 5;
+/// Identifies pcsx_rearmed's DualShock, `RETRO_DEVICE_SUBCLASS(RETRO_DEVICE_ANALOG, 1)`.
+pub const RETRO_DEVICE_DUALSHOCK: c_uint = 0x205;
+
+/// Loads a game and, for `analog`, plugs a DualShock into port zero.
+/// pcsx_rearmed puts standard pads in every port while loading, so this cannot happen any earlier.
+pub fn loadGame(fns: *const CoreFns, info: *const c.retro_game_info, analog: bool) bool {
+    if (!fns.retro_load_game(info)) return false;
+    if (analog) if (fns.retro_set_controller_port_device) |set_port| set_port(0, RETRO_DEVICE_DUALSHOCK);
+    return true;
+}
+
 /// Identifies the pointer input device.
 pub const RETRO_DEVICE_POINTER: c_uint = 6;
 /// Selects the left analog stick.
@@ -364,6 +375,33 @@ test "native DS environment handoff is optional and rejects invalid data" {
     try std.testing.expect(environmentCallback(ARGON_ENVIRONMENT_DS_NATIVE_FRAME, &frame));
     frame.version = 2;
     try std.testing.expect(!environmentCallback(ARGON_ENVIRONMENT_DS_NATIVE_FRAME, &frame));
+}
+
+test "a DualShock stays plugged in after the core resets its ports on load" {
+    const Core = struct {
+        var port_zero: c_uint = 0;
+        var loads = true;
+        fn setPort(port: c_uint, kind: c_uint) callconv(.c) void {
+            if (port == 0) port_zero = kind;
+        }
+        // pcsx_rearmed puts a standard pad in every port here.
+        fn loadGame(_: *const c.retro_game_info) callconv(.c) bool {
+            port_zero = RETRO_DEVICE_JOYPAD;
+            return loads;
+        }
+    };
+    var fns: CoreFns = undefined;
+    fns.retro_set_controller_port_device = Core.setPort;
+    fns.retro_load_game = Core.loadGame;
+    const info = std.mem.zeroes(c.retro_game_info);
+
+    try std.testing.expect(loadGame(&fns, &info, true));
+    try std.testing.expectEqual(@as(c_uint, 0x205), Core.port_zero);
+    try std.testing.expect(loadGame(&fns, &info, false));
+    try std.testing.expectEqual(RETRO_DEVICE_JOYPAD, Core.port_zero);
+    Core.loads = false;
+    try std.testing.expect(!loadGame(&fns, &info, true));
+    try std.testing.expectEqual(RETRO_DEVICE_JOYPAD, Core.port_zero);
 }
 
 test "system av info change forwards the new sample rate" {

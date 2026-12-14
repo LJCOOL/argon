@@ -6,6 +6,13 @@ const device = @import("device");
 
 /// Logical button mapping for the active device.
 pub const buttons = @import("buttons.zig");
+const stick_nav = @import("stick_nav.zig");
+/// Folds stick directions into d-pad events.
+pub const StickNav = stick_nav.StickNav;
+/// Selects the sticks that act as the d-pad.
+pub const StickSources = stick_nav.Sources;
+/// Enables both sticks, as every menu does.
+pub const menu_sticks: StickSources = .{ .left = true, .right = true };
 
 /// Linux key event type.
 pub const EV_KEY: u16 = 0x01;
@@ -48,6 +55,8 @@ pub const LauncherEventState = struct {
     input_recovery_pending: bool = false,
     /// Whether the record chord owns the record key until it is released.
     record_latched: bool = false,
+    /// Directions the d-pad and sticks hold.
+    nav: StickNav = .{},
 };
 
 /// Side effects and dispatch eligibility for one launcher event.
@@ -372,7 +381,8 @@ pub fn drainLauncherEvents(
                 } else if (event.type == EV_SYN and event.code == SYN_DROPPED) {
                     result.state = ops.on_input_lost(ops.context, result.state);
                     result.state.input_recovery_pending = true;
-                } else if (event.type == EV_KEY) {
+                } else if (event.type == EV_KEY) handle: {
+                    event = result.state.nav.translate(event, menu_sticks) orelse break :handle;
                     ops.on_key_event(ops.context, event);
                     const event_result = processLauncherEvent(
                         event,

@@ -320,6 +320,7 @@ test "parse empty content returns defaults" {
     try std.testing.expectEqual(false, result.requires_bios);
     try std.testing.expectEqual(false, result.touch_controls);
     try std.testing.expectEqual(false, result.n64_control_layouts);
+    try std.testing.expectEqual(false, result.analog_sticks);
 }
 
 test "parse requires_bios true" {
@@ -356,6 +357,14 @@ test "parse touch_controls true" {
     defer freeParseResult(allocator, result);
 
     try std.testing.expectEqual(true, result.touch_controls);
+}
+
+test "parse analog_sticks true" {
+    const allocator = std.testing.allocator;
+    const result = try parse(allocator, "analog_sticks = true");
+    defer freeParseResult(allocator, result);
+
+    try std.testing.expectEqual(true, result.analog_sticks);
 }
 
 test "parse n64_control_layouts true" {

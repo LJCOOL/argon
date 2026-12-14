@@ -302,6 +302,25 @@ test "resynchronization clears transient state and restores exactly one directio
     try std.testing.expect(!runtime.release_edge_pending);
 }
 
+test "resync with a held stick restores the repeat" {
+    var ctx = testLauncherContext(.{ .console_list = .{ .consoles = &.{}, .selected = 0, .scroll = 0 } });
+    defer ctx.deinit();
+    var launch = launch_runtime_mod.LaunchRuntime.init(&ctx, &.{});
+    var runtime = testInputRuntime(&ctx, &launch);
+    const stick_down = device.config.stick_keys.?.right.down;
+    var bitmap: [input_mod.EVIOCGKEY_BITMAP_BYTES]u8 = @splat(0);
+    bitmap[stick_down / 8] |= @as(u8, 1) << @intCast(stick_down % 8);
+
+    runtime.restoreFromBitmap(bitmap);
+
+    try std.testing.expectEqual(dar.NavDir.down, runtime.ramp.held.?);
+    try std.testing.expect(!runtime.event_state.menu_held);
+    // The stick's release must still be recognised after the resync.
+    const release: input_mod.InputEvent = .{ .time_sec = 0, .time_usec = 0, .type = input_mod.EV_KEY, .code = stick_down, .value = 0 };
+    const translated = runtime.event_state.nav.translate(release, .{ .left = true, .right = true }).?;
+    try std.testing.expectEqual(device.config.KEY_DOWN, translated.code);
+}
+
 test "launcher key tracking gives the newest direction ownership" {
     var ctx = testLauncherContext(.{ .console_list = .{ .consoles = &.{}, .selected = 0, .scroll = 0 } });
     defer ctx.deinit();

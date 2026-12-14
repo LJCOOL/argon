@@ -1,6 +1,7 @@
 //! Translates gamepad, keyboard and power-key evdev events into one key stream, driven by a comptime `Layout`.
 
 const std = @import("std");
+const sticks = @import("sticks.zig");
 
 const EV_SYN = 0;
 const EV_KEY = 1;
@@ -44,6 +45,8 @@ pub const Layout = struct {
     hat_to_dpad: bool,
     /// Reads hat axes with up and left positive, as some joypad drivers report them.
     hat_inverted: bool = false,
+    /// Names the analog sticks; when set, ABS_Z and ABS_RZ are stick axes, not triggers.
+    sticks: ?sticks.Layout = null,
 };
 
 /// Maps an evdev device name to the source `layout` feeds from it, or null for any other device.
@@ -55,9 +58,12 @@ pub fn sourceForName(layout: Layout, name: []const u8) ?Source {
 /// Holds one evdev event without its timestamp.
 pub const Event = struct { type: u16, code: u16, value: i32 };
 
-/// Collects the events one call emits.
+/// Collects the events one call emits. Holds a full 16-event read in which every event flips a stick.
 pub const Output = struct {
-    events: [32]Event = undefined,
+    /// Bounds the events one call emits.
+    pub const max_events = 64;
+
+    events: [max_events]Event = undefined,
     len: usize = 0,
 
     /// Returns the emitted events.
@@ -82,6 +88,8 @@ pub const SourceState = struct {
     hat_y: i32 = 0,
     z: i32 = 0,
     rz: i32 = 0,
+    /// Holds the stick axes in `sticks.Layout.axes` order.
+    sticks: [4]sticks.AxisState = @splat(.{}),
 };
 
 /// Reports whether `source` may deliver `code`. Volume comes from sunxi-keyboard, and
@@ -107,6 +115,8 @@ pub const Translator = struct {
     held: [3]KeySet = @splat(.initEmpty()),
     dropped: [3]bool = @splat(false),
     pending: [3]bool = @splat(false),
+    /// Keeps each stick axis's range from the last resync.
+    stick_ranges: [4]sticks.AxisRange = @splat(.{}),
 
     /// Starts with nothing held for `layout`.
     pub fn init(comptime layout: Layout) Translator {
@@ -136,11 +146,16 @@ pub const Translator = struct {
             },
             EV_ABS => {
                 if (source != .player) return;
+                if (self.layout.sticks) |layout| {
+                    for (layout.axes(), 0..) |axis, i| {
+                        if (axis.code == ev.code) return self.setStick(source, i, ev.value, out);
+                    }
+                }
                 switch (ev.code) {
                     ABS_HAT0X => if (self.layout.hat_to_dpad) self.setHat(source, BTN_DPAD_LEFT, BTN_DPAD_RIGHT, self.hatSign(ev.value), out),
                     ABS_HAT0Y => if (self.layout.hat_to_dpad) self.setHat(source, BTN_DPAD_UP, BTN_DPAD_DOWN, self.hatSign(ev.value), out),
-                    ABS_Z => self.setKey(source, BTN_TL2, self.triggerDown(BTN_TL2, ev.value), out),
-                    ABS_RZ => self.setKey(source, BTN_TR2, self.triggerDown(BTN_TR2, ev.value), out),
+                    ABS_Z => if (self.layout.sticks == null) self.setKey(source, BTN_TL2, self.triggerDown(BTN_TL2, ev.value), out),
+                    ABS_RZ => if (self.layout.sticks == null) self.setKey(source, BTN_TR2, self.triggerDown(BTN_TR2, ev.value), out),
                     else => {},
                 }
             },
@@ -156,10 +171,12 @@ pub const Translator = struct {
     /// Makes `source`'s held state of the codes it delivers equal `state`, and clears its dropped mark.
     pub fn resync(self: *Translator, source: Source, state: SourceState, out: *Output) void {
         const s = @intFromEnum(source);
+        const triggers = self.layout.sticks == null;
         const hat_x = self.hatSign(state.hat_x);
         const hat_y = self.hatSign(state.hat_y);
         for (self.layout.output_codes) |code| {
             if (!accepts(self.layout, source, code)) continue;
+            if (self.isStickCode(code)) continue;
             const hat = self.layout.hat_to_dpad;
             const want = if (hat and code == BTN_DPAD_UP)
                 hat_y < 0
@@ -169,13 +186,19 @@ pub const Translator = struct {
                 hat_x < 0
             else if (hat and code == BTN_DPAD_RIGHT)
                 hat_x > 0
-            else if (code == BTN_TL2)
+            else if (triggers and code == BTN_TL2)
                 self.triggerDown(code, state.z)
-            else if (code == BTN_TR2)
+            else if (triggers and code == BTN_TR2)
                 self.triggerDown(code, state.rz)
             else
                 bitSet(&state.keys, code);
             self.setKey(source, code, want, out);
+        }
+        if (source == .player and self.layout.sticks != null) {
+            for (state.sticks, 0..) |axis, i| {
+                self.stick_ranges[i] = axis.range;
+                self.setStick(source, i, axis.value, out);
+            }
         }
         if (self.pending[s]) {
             out.append(.{ .type = EV_SYN, .code = SYN_REPORT, .value = 0 });
@@ -192,6 +215,24 @@ pub const Translator = struct {
 
     fn triggerDown(self: *const Translator, code: u16, value: i32) bool {
         return if (self.pressed.isSet(code)) value >= trigger_release else value >= trigger_press;
+    }
+
+    fn isStickCode(self: *const Translator, code: u16) bool {
+        const layout = self.layout.sticks orelse return false;
+        for (0..4) |i| {
+            const keys = layout.directionKeys(i);
+            if (code == keys.neg or code == keys.pos) return true;
+        }
+        return false;
+    }
+
+    // Moves stick axis `index` to a raw value, pressing and releasing its two directions.
+    fn setStick(self: *Translator, source: Source, index: usize, value: i32, out: *Output) void {
+        const layout = self.layout.sticks.?;
+        const keys = layout.directionKeys(index);
+        const position = sticks.scale(.{ .value = value, .range = self.stick_ranges[index] }, layout.axes()[index].invert);
+        const previous: i2 = if (self.pressed.isSet(keys.neg)) -1 else @intFromBool(self.pressed.isSet(keys.pos));
+        self.setHat(source, keys.neg, keys.pos, sticks.direction(position, previous), out);
     }
 
     fn setHat(self: *Translator, source: Source, neg: u16, pos: u16, value: i32, out: *Output) void {

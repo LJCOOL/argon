@@ -455,6 +455,7 @@ pub fn launchGame(
         .button_layout = button_layout,
         .touch_controls = system.touch_controls,
         .n64_control_layouts = system.n64_control_layouts,
+        .analog_sticks = system.analog_sticks,
         .autoload = target_autoload,
         .console = overrides,
         .ui_scale = readUiScale(io, allocator),

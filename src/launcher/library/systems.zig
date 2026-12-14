@@ -35,6 +35,8 @@ pub const System = struct {
     touch_controls: bool = false,
     /// Reports whether L2 switches N64 layouts and R2 shifts C buttons.
     n64_control_layouts: bool = false,
+    /// Reports whether the core reads analog stick positions on devices with sticks.
+    analog_sticks: bool = false,
     /// Reports whether Overscale is offered at the device resolution.
     overscale: bool = false,
     /// Reports whether Integer is offered.
@@ -239,6 +241,7 @@ pub fn parseSystem(allocator: std.mem.Allocator, io: std.Io, system_dir_path: []
         .requires_bios = parsed.requires_bios,
         .touch_controls = parsed.touch_controls,
         .n64_control_layouts = parsed.n64_control_layouts,
+        .analog_sticks = parsed.analog_sticks,
         .overscale = parsed.overscale,
         .integer = parsed.integer,
     };

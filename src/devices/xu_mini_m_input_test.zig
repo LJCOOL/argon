@@ -175,3 +175,135 @@ test "merger succeeds on 5th lookup" {
     try std.testing.expectEqual(@as(u32, 5), lookups);
     try std.testing.expectEqual(@as(u32, 400), slept_ms);
 }
+
+const sticks = @import("linux_input/sticks.zig");
+const stick_layout = layout.sticks.?;
+const up = stick_layout.keys.left.up;
+const down = stick_layout.keys.left.down;
+const left = stick_layout.keys.left.left;
+const right = stick_layout.keys.left.right;
+
+const full_range: sticks.AxisRange = .{ .min = -32768, .max = 32767 };
+
+fn centredState() t.SourceState {
+    return .{ .sticks = @splat(.{ .range = full_range }) };
+}
+
+/// Starts a translator that knows the sticks' ranges and has nothing held.
+fn centred() t.Translator {
+    var tr: t.Translator = t.Translator.init(layout);
+    var out: t.Output = .{};
+    tr.resync(.player, centredState(), &out);
+    std.debug.assert(out.len == 0);
+    return tr;
+}
+
+/// Reports `axis` at `value`, where positive is right or down whatever the axis's own sign.
+fn push(axis: sticks.Axis, value: i32) t.Event {
+    return ev(EV_ABS, axis.code, if (axis.invert) -value else value);
+}
+
+test "scale centres, inverts and applies the dead zone" {
+    const range: sticks.AxisRange = .{ .min = 0, .max = 1023 };
+    try std.testing.expectEqual(@as(i16, 0), sticks.scale(.{ .value = 512, .range = range }, false));
+    try std.testing.expectEqual(@as(i16, 32767), sticks.scale(.{ .value = 1023, .range = range }, false));
+    try std.testing.expectEqual(@as(i16, -32767), sticks.scale(.{ .value = 0, .range = range }, false));
+    try std.testing.expectEqual(@as(i16, 32767), sticks.scale(.{ .value = 0, .range = range }, true));
+    // 10% of travel sits inside the 12% dead zone; 15% does not.
+    try std.testing.expectEqual(@as(i16, 0), sticks.scale(.{ .value = 562, .range = range }, false));
+    try std.testing.expect(sticks.scale(.{ .value = 589, .range = range }, false) > 4000);
+    try std.testing.expectEqual(@as(i16, 0), sticks.scale(.{ .value = 700 }, false));
+    // A value outside the reported range clamps instead of overflowing.
+    try std.testing.expectEqual(@as(i16, 32767), sticks.scale(.{ .value = 5000, .range = range }, false));
+}
+
+test "left stick presses at half travel and releases below a third" {
+    var tr = centred();
+    const x = stick_layout.left_x;
+    var out = run(&tr, .player, &.{ push(x, 16000), syn });
+    try expectOut(&.{}, &out);
+    out = run(&tr, .player, &.{ push(x, 17000), syn });
+    try expectOut(&.{ ev(EV_KEY, right, 1), syn }, &out);
+    out = run(&tr, .player, &.{ push(x, 12000), syn });
+    try expectOut(&.{}, &out);
+    out = run(&tr, .player, &.{ push(x, 11000), syn });
+    try expectOut(&.{ ev(EV_KEY, right, 0), syn }, &out);
+}
+
+test "a diagonal holds two directions" {
+    var tr = centred();
+    const out = run(&tr, .player, &.{ push(stick_layout.left_x, -30000), push(stick_layout.left_y, -30000), syn });
+    try expectOut(&.{ ev(EV_KEY, left, 1), ev(EV_KEY, up, 1), syn }, &out);
+}
+
+test "crossing sides releases before pressing" {
+    var tr = centred();
+    _ = run(&tr, .player, &.{ push(stick_layout.left_y, -30000), syn });
+    const out = run(&tr, .player, &.{ push(stick_layout.left_y, 30000), syn });
+    try expectOut(&.{ ev(EV_KEY, up, 0), ev(EV_KEY, down, 1), syn }, &out);
+}
+
+test "right stick no longer presses L2 or R2" {
+    var tr = centred();
+    const out = run(&tr, .player, &.{ ev(EV_ABS, 2, 32767), ev(EV_ABS, 5, 32767), syn });
+    try std.testing.expectEqual(@as(usize, 3), out.len);
+    const keys = stick_layout.keys.right;
+    for (out.slice()[0..2]) |e| {
+        try std.testing.expect(e.code == keys.up or e.code == keys.down or e.code == keys.left or e.code == keys.right);
+    }
+}
+
+test "resync keeps held L2 and R2" {
+    var tr: t.Translator = t.Translator.init(layout);
+    var state = centredState();
+    state.keys[312 / 8] |= 1 << (312 % 8);
+    state.keys[313 / 8] |= 1 << (313 % 8);
+    var out: t.Output = .{};
+    tr.resync(.player, state, &out);
+    try expectOut(&.{ ev(EV_KEY, 313, 1), ev(EV_KEY, 312, 1), syn }, &out);
+}
+
+test "resync presses a stick that is already pushed" {
+    var tr: t.Translator = t.Translator.init(layout);
+    var state = centredState();
+    state.sticks[0].value = if (stick_layout.left_x.invert) -32767 else 32767;
+    var out: t.Output = .{};
+    tr.resync(.player, state, &out);
+    try expectOut(&.{ ev(EV_KEY, right, 1), syn }, &out);
+}
+
+test "losing the gamepad releases stick directions" {
+    var tr = centred();
+    _ = run(&tr, .player, &.{ push(stick_layout.left_x, 30000), push(stick_layout.right_y, 30000), syn });
+    var out: t.Output = .{};
+    tr.resync(.player, .{}, &out);
+    try expectOut(&.{ ev(EV_KEY, right, 0), ev(EV_KEY, stick_layout.keys.right.down, 0), syn }, &out);
+}
+
+test "sixteen axis events fit one output" {
+    var tr = centred();
+    _ = run(&tr, .player, &.{ push(stick_layout.left_x, -32767), syn });
+    var out: t.Output = .{};
+    for (0..16) |i| tr.feed(.player, push(stick_layout.left_x, if (i % 2 == 0) 32767 else -32767), &out);
+    tr.feed(.player, syn, &out);
+    try std.testing.expectEqual(@as(usize, 33), out.len);
+    try std.testing.expectEqual(syn, out.slice()[32]);
+}
+
+test "the merged device can emit every stick direction" {
+    for ([_]@TypeOf(stick_layout.keys.left){ stick_layout.keys.left, stick_layout.keys.right }) |keys| {
+        for ([_]u16{ keys.up, keys.down, keys.left, keys.right }) |code| {
+            try std.testing.expect(std.mem.indexOfScalar(u16, layout.output_codes, code) != null);
+        }
+    }
+}
+
+test "right stick reports vertical on ABS_Z and horizontal on ABS_RZ" {
+    const keys = stick_layout.keys.right;
+    var tr = centred();
+    var out = run(&tr, .player, &.{ ev(EV_ABS, 2, 30000), syn });
+    try std.testing.expect(out.slice()[0].code == keys.up or out.slice()[0].code == keys.down);
+    tr = centred();
+    out = run(&tr, .player, &.{ ev(EV_ABS, 5, 30000), syn });
+    try std.testing.expect(out.slice()[0].code == keys.left or out.slice()[0].code == keys.right);
+}

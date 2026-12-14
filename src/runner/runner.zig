@@ -140,6 +140,9 @@ pub const GameParams = struct {
     /// Enables the system's N64 L2 layout switch and R2 C-button shift.
     n64_control_layouts: bool = false,
 
+    /// Gives the core analog stick positions when the device has sticks.
+    analog_sticks: bool = false,
+
     aspect_ratio_override: ?[]const u8,
 
     core_options: []const toml.CoreOption,
@@ -287,7 +290,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
     defer cpu_ctl.removePidFile();
 
     var input_state: input.State = .{};
-    if (startInput(input, &input_state, .{ .touch_controls = params.touch_controls, .n64_control_layouts = params.n64_control_layouts })) |message| return .{ .launch_error = message };
+    if (startInput(input, &input_state, .{ .touch_controls = params.touch_controls, .n64_control_layouts = params.n64_control_layouts, .analog_sticks = params.analog_sticks })) |message| return .{ .launch_error = message };
     input.bind(&input_state);
     defer {
         input.unbind();
@@ -334,7 +337,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
     const game_info = rom.game_info;
     const is_zip = rom.is_zip;
 
-    const loaded = fns.retro_load_game(&game_info);
+    const loaded = libretro.loadGame(&fns, &game_info, input_state.analog_sticks);
     if (!loaded) {
         argonrun_log.err("runner: retro_load_game returned false");
         fns.retro_deinit();
@@ -346,6 +349,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
     } else {
         core_subsystem.logSince("runner: retro_load_game ok", run_start_ns);
     }
+    if (input_state.analog_sticks) argonrun_log.info("runner: port 0 switched to DUALSHOCK");
     rom_subsystem.refreshDiscHint();
 
     var av_info: libretro.c.retro_system_av_info = undefined;
@@ -483,6 +487,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
         frame_perf.beginFrame(frame_start_ns);
         var benchmark_elapsed_ns: ?u64 = null;
 
+        input.setSettingsOpen(&input_state, osd.get().active_osd == .settings);
         input.inputPollCallback();
         if (input.consumePendingRecordToggle(&input_state)) {
             toggleRecording(params.io);

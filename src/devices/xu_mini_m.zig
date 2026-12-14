@@ -50,6 +50,11 @@ pub const config = Config.DeviceConfig{
     .KEY_SELECT = 314,
     .KEY_START = 315,
     .KEY_POWER = 116,
+    // Unused BTN_TRIGGER_HAPPY codes the merger emits for stick pushes.
+    .stick_keys = .{
+        .left = .{ .up = 736, .down = 737, .left = 738, .right = 739 },
+        .right = .{ .up = 740, .down = 741, .left = 742, .right = 743 },
+    },
 };
 
 /// Names the release profile this build belongs to.
@@ -121,6 +126,50 @@ pub const ui_scale_setting_key = "ui_scale_xu_mini_m";
 
 /// Re-exports the held-key query.
 pub const isKeyHeld = _shared.isKeyHeld;
+
+const sticks = @import("linux_input/sticks.zig");
+const stick_retry_ms = 1000;
+var stick_fd: i32 = -1;
+var stick_retry_at_ms: i64 = 0;
+
+/// Reads both sticks' current positions from the gamepad, which stays open until `closeSticks`.
+/// Null when the gamepad is missing; a lookup repeats at most once a second.
+pub fn readSticks() ?Config.StickPositions {
+    const layout = comptime input.xu_layout.layout;
+    if (stick_fd < 0 and !openSticks(layout)) return null;
+    var positions: [4]i16 = undefined;
+    for (layout.sticks.?.axes(), &positions) |axis, *position| {
+        const state = evdev.readAxis(stick_fd, axis.code) orelse {
+            closeSticks();
+            return null;
+        };
+        position.* = sticks.scale(state, axis.invert);
+    }
+    return .{ .left_x = positions[0], .left_y = positions[1], .right_x = positions[2], .right_y = positions[3] };
+}
+
+/// Closes the gamepad `readSticks` opened.
+pub fn closeSticks() void {
+    if (stick_fd >= 0) _ = linux.close(stick_fd);
+    stick_fd = -1;
+}
+
+fn openSticks(comptime layout: @import("linux_input/input_translate.zig").Layout) bool {
+    var ts: linux.timespec = undefined;
+    _ = linux.clock_gettime(.MONOTONIC, &ts);
+    const now_ms = @as(i64, ts.sec) * 1000 + @divTrunc(@as(i64, ts.nsec), 1_000_000);
+    if (now_ms < stick_retry_at_ms) return false;
+    stick_retry_at_ms = now_ms + stick_retry_ms;
+    const name = comptime for (layout.sources) |s| {
+        if (s.source == .player) break s.name;
+    } else unreachable;
+    var path_buf: [32]u8 = undefined;
+    const path = evdev.findByName(name, &path_buf) orelse return false;
+    const rc: isize = @bitCast(linux.open(path, .{ .ACCMODE = .RDONLY, .NONBLOCK = true, .CLOEXEC = true }, 0));
+    if (rc < 0) return false;
+    stick_fd = @intCast(rc);
+    return true;
+}
 
 /// Merges the XU Mini M input devices into one device at `config.input_device`.
 pub const input = struct {

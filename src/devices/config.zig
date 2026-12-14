@@ -28,6 +28,15 @@ pub const PanelOrientation = enum {
     rotated_270,
 };
 
+/// Names the key codes one analog stick's directions emit on the merged input device.
+pub const StickDirections = struct { up: u16, down: u16, left: u16, right: u16 };
+
+/// Names both sticks' direction codes.
+pub const StickKeys = struct { left: StickDirections, right: StickDirections };
+
+/// Holds both sticks' positions, scaled to +-32767 with right and down positive.
+pub const StickPositions = struct { left_x: i16 = 0, left_y: i16 = 0, right_x: i16 = 0, right_y: i16 = 0 };
+
 /// Groups hardware values for one target.
 pub const DeviceConfig = struct {
     /// Sets framebuffer width in pixels.
@@ -85,4 +94,6 @@ pub const DeviceConfig = struct {
     KEY_START: u16,
     /// Supplies Linux keycode for power.
     KEY_POWER: u16,
+    /// Names the codes analog stick directions arrive as; null without sticks.
+    stick_keys: ?StickKeys = null,
 };

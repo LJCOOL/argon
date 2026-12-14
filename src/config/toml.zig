@@ -39,6 +39,8 @@ pub const ParseResult = struct {
     touch_controls: bool = false,
     /// Reports whether L2 switches N64 layouts and R2 shifts C buttons.
     n64_control_layouts: bool = false,
+    /// Reports whether the core reads analog stick positions on devices with sticks.
+    analog_sticks: bool = false,
     /// Reports whether Overscale is offered at the parsed resolution.
     overscale: bool = false,
     /// Reports whether Integer is offered; only a root `integer = false` turns it off.
@@ -165,6 +167,8 @@ fn parseSystem(allocator: std.mem.Allocator, content: []const u8, resolution: ?R
                 result.touch_controls = std.mem.eql(u8, std.mem.trim(u8, val_raw, " \t"), "true");
             } else if (std.mem.eql(u8, key, "integer")) {
                 result.integer = !std.mem.eql(u8, val_raw, "false");
+            } else if (std.mem.eql(u8, key, "analog_sticks")) {
+                result.analog_sticks = std.mem.eql(u8, std.mem.trim(u8, val_raw, " \t"), "true");
             } else if (std.mem.eql(u8, key, "n64_control_layouts")) {
                 result.n64_control_layouts = std.mem.eql(u8, std.mem.trim(u8, val_raw, " \t"), "true");
             }

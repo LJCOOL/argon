@@ -52,6 +52,16 @@ pub const State = struct {
     suppressed_keys: [TRACKED_KEY_COUNT]bool = [_]bool{false} ** TRACKED_KEY_COUNT,
     /// Whether the Save States menu owns input routing.
     save_state_menu_active: bool = false,
+    /// Whether the settings card owns the sticks.
+    settings_open: bool = false,
+    /// Whether the core takes stick positions, so neither stick acts as the d-pad in games.
+    analog_sticks: bool = false,
+    /// Directions the d-pad and sticks hold.
+    nav: input.StickNav = .{},
+    /// Stick positions from the last poll, centred when unreadable.
+    sticks: device.StickPositions = .{},
+    /// Stick positions when they last counted as activity.
+    active_sticks: device.StickPositions = .{},
     /// Ring buffer of queued modal menu actions.
     save_state_menu_events: [16]SaveStateMenuEvent = [_]SaveStateMenuEvent{.close} ** 16,
     /// Index of the oldest queued modal menu action.
@@ -199,13 +209,21 @@ pub const Mode = struct {
     touch_controls: bool = false,
     /// Enables the N64 L2 layout switch, A remap, and R2 C buttons.
     n64_control_layouts: bool = false,
+    /// Feeds the core stick positions when the device has sticks.
+    analog_sticks: bool = false,
 };
+
+/// Reports whether the core gets stick positions: the system must ask and the device must have sticks.
+pub fn wantsAnalog(system_wants: bool, keys: ?device.StickKeys) bool {
+    return system_wants and keys != null;
+}
 
 /// Resets state, enables the optional mappings, and opens nonblocking input.
 pub fn init(s: *State, mode: Mode) !void {
     s.* = .{
         .touch_controls_enabled = mode.touch_controls,
         .n64_control_layouts_enabled = mode.n64_control_layouts,
+        .analog_sticks = wantsAnalog(mode.analog_sticks, device.config.stick_keys),
     };
     const fd_raw = linux.open(
         device.config.input_device,
@@ -222,6 +240,7 @@ pub fn deinit(s: *State) void {
     s.pending_volume = null;
     s.pending_brightness = null;
     s.save_state_menu_active = false;
+    device.closeSticks();
     clearSaveStateMenuEvents(s);
     @memset(&s.physical_keys, false);
     @memset(&s.suppressed_keys, false);
@@ -380,12 +399,86 @@ fn clearSaveStateMenuEvents(s: *State) void {
     s.save_state_menu_event_count = 0;
 }
 
+fn menuOpen(s: *const State) bool {
+    return s.save_state_menu_active or s.settings_open;
+}
+
+/// Smallest position change that counts as activity. It exceeds the jump at the edge of the 12% dead
+/// zone, so a stick resting there cannot block the idle power-off.
+const STICK_ACTIVITY = 4096;
+
+fn pollSticks(s: *State) void {
+    if (!s.analog_sticks) return;
+    s.sticks = device.readSticks() orelse .{};
+    inline for (std.meta.fields(device.StickPositions)) |field| {
+        const moved = @as(i32, @field(s.sticks, field.name)) - @field(s.active_sticks, field.name);
+        if (@abs(moved) >= STICK_ACTIVITY) {
+            s.any_event_seen = true;
+            s.active_sticks = s.sticks;
+            return;
+        }
+    }
+}
+
+fn stickAnalog(s: *const State, index: c_uint, id: c_uint) i16 {
+    if (!s.analog_sticks or menuOpen(s)) return 0;
+    const x, const y = switch (index) {
+        libretro.RETRO_DEVICE_INDEX_ANALOG_LEFT => .{ s.sticks.left_x, s.sticks.left_y },
+        libretro.RETRO_DEVICE_INDEX_ANALOG_RIGHT => .{ s.sticks.right_x, s.sticks.right_y },
+        else => return 0,
+    };
+    return switch (id) {
+        libretro.RETRO_DEVICE_ID_ANALOG_X => x,
+        libretro.RETRO_DEVICE_ID_ANALOG_Y => y,
+        else => 0,
+    };
+}
+
+// Menus take both sticks; games take the left one unless the core reads its position.
+fn enabledSticks(s: *const State) input.StickSources {
+    if (menuOpen(s)) return input.menu_sticks;
+    return .{ .left = !s.analog_sticks };
+}
+
+/// Recomputes the d-pad after the enabled sticks change, so a held stick neither sticks on nor blocks a later press.
+fn refreshDirections(s: *State) void {
+    if (device.config.stick_keys == null) return;
+    const on = enabledSticks(s);
+    inline for (.{ buttons.Button.up, buttons.Button.down, buttons.Button.left, buttons.Button.right }) |button| {
+        const code = buttons.keycode(button);
+        const held = s.nav.isHeld(button, on);
+        s.physical_keys[code] = held;
+        if (!held) s.suppressed_keys[code] = false;
+        const bit = @as(u32, 1) << keycodeToJoypadId(code).?;
+        if (held and !s.suppressed_keys[code]) s.button_state |= bit else s.button_state &= ~bit;
+    }
+}
+
+const EVIOCGKEY = linux.IOCTL.IOR('E', 0x18, [input.EVIOCGKEY_BITMAP_BYTES]u8);
+
+/// Re-reads the held directions after the kernel drops events, so a lost stick release cannot keep the player moving.
+fn resyncDirections(s: *State) void {
+    if (device.config.stick_keys == null) return;
+    var bitmap: [input.EVIOCGKEY_BITMAP_BYTES]u8 = @splat(0);
+    if (std.c.ioctl(s.event_fd, @bitCast(@as(u32, EVIOCGKEY)), &bitmap) < 0) bitmap = @splat(0);
+    s.nav = input.StickNav.fromBitmap(bitmap);
+    refreshDirections(s);
+}
+
+/// Gives both sticks to the settings card while it is open and returns them to the game after.
+pub fn setSettingsOpen(s: *State, open: bool) void {
+    if (s.settings_open == open) return;
+    s.settings_open = open;
+    refreshDirections(s);
+}
+
 /// Activates or deactivates modal routing and suppresses currently held keys across the transition.
 pub fn setSaveStateMenuActive(s: *State, active: bool) void {
     if (s.save_state_menu_active == active) return;
 
     clearSaveStateMenuEvents(s);
     s.save_state_menu_active = active;
+    refreshDirections(s);
     s.button_state = 0;
 
     for (&s.suppressed_keys, 0..) |*suppressed, index| {
@@ -598,9 +691,11 @@ pub fn inputPollCallback() callconv(.c) void {
         if (n_i < 0) break;
         if (n_i == 0) break;
         if (n_i != @sizeOf(InputEvent)) break;
+        if (ev.type == input.EV_SYN and ev.code == input.SYN_DROPPED) resyncDirections(s);
         if (ev.type != EV_KEY) continue;
 
         s.any_event_seen = true;
+        ev = s.nav.translate(ev, enabledSticks(s)) orelse continue;
         trackPhysicalKey(s, ev.code, ev.value);
 
         if (!s.save_state_menu_active and isSuppressedKey(s, ev.code, ev.value)) {
@@ -786,6 +881,7 @@ pub fn inputPollCallback() callconv(.c) void {
         }
     }
 
+    pollSticks(s);
     advanceStylus(s);
 
     if (s.r_chord_live and !s.hold_edge_fired and s.menu_down_mono_ns != 0 and
@@ -825,7 +921,7 @@ pub fn inputStateCallback(
     }
 
     if (dev_type == libretro.RETRO_DEVICE_ANALOG) {
-        return if (s.n64_control_layouts_enabled) n64Analog(s, index, id) else 0;
+        return if (s.n64_control_layouts_enabled) n64Analog(s, index, id) else stickAnalog(s, index, id);
     }
 
     if (dev_type != libretro.RETRO_DEVICE_POINTER or index != 0) return 0;
