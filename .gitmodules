@@ -14,7 +14,8 @@
 	branch = argon
 [submodule "cores/pcsx_rearmed"]
 	path = cores/pcsx_rearmed
-	url = https://github.com/notaz/pcsx_rearmed.git
+	url = https://github.com/LJCOOL/pcsx_rearmed.git
+	branch = argon
 [submodule "cores/picodrive"]
 	path = cores/picodrive
 	url = https://github.com/libretro/picodrive

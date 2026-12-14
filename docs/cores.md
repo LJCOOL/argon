@@ -7,6 +7,7 @@ Builds apply nothing, so submodules stay clean.
 | Submodule | Fork | Upstream |
 |---|---|---|
 | `cores/fceumm` | `LJCOOL/libretro-fceumm` | `libretro/libretro-fceumm` (`master`) |
+| `cores/pcsx_rearmed` | `LJCOOL/pcsx_rearmed` | `notaz/pcsx_rearmed` (`master`) |
 | `cores/beetle_supafaust` | `LJCOOL/supafaust` | `libretro/supafaust` (`master`) |
 
 Unpatched cores track upstream directly.
