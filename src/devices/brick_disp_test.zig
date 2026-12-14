@@ -119,4 +119,3 @@ test "sys table shows which enabled layers got a buffer address" {
     try std.testing.expectEqual(@as(?u64, 0), disp.sysLayerAddr(sys_sample, 2, 0));
     try std.testing.expectEqual(@as(?u64, null), disp.sysLayerAddr(sys_sample, 3, 0));
 }
-

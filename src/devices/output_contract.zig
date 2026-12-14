@@ -6,7 +6,7 @@ pub const frame_presenter = [_][]const u8{
     "init",               "deinit",         "isInitialized",    "displayReady",       "setIo",
     "osdLayerDimensions", "layerBytes",     "layerStrideBytes", "stagingStrideBytes", "stagingPixels",
     "stageFullFrame",     "acquireStaging", "releaseStaging",   "beginFrame",         "cancelFrame",
-    "submission",         "present",        "recoverFrame",       "composes_pages",     "stagingHolds",
+    "submission",         "present",        "recoverFrame",     "composes_pages",     "stagingHolds",
     "markStaging",        "layerHolds",     "markLayer",
 };
 

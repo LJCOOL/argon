@@ -353,16 +353,18 @@ pub fn buildCorePlan(frame: *Frame, request: *const FrameRequest, core: request_
     for (borders.rects[0..borders.len]) |rect| {
         if (!appendClear(frame, clear_source, rect)) return false;
     }
-    if (!frame.plan.append(.{ .primary = .{
-        .source = core_source,
-        .format = .argb8888,
-        .dst_x = primary_dst_x,
-        .dst_y = primary_dst_y,
-        .dst_w = primary_dst_w,
-        .dst_h = primary_dst_h,
-        // Staging is upright in both modes: CPU-scaled staging fills the screen, device-scaled staging the viewport.
-        .rotation = .rotate_180,
-    } })) return false;
+    if (!frame.plan.append(.{
+        .primary = .{
+            .source = core_source,
+            .format = .argb8888,
+            .dst_x = primary_dst_x,
+            .dst_y = primary_dst_y,
+            .dst_w = primary_dst_w,
+            .dst_h = primary_dst_h,
+            // Staging is upright in both modes: CPU-scaled staging fills the screen, device-scaled staging the viewport.
+            .rotation = .rotate_180,
+        },
+    })) return false;
 
     const upright_effect = core.source_format == .xrgb8888 or native;
     switch (core.effect) {

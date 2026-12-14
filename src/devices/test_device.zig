@@ -175,6 +175,8 @@ pub const alsa_card_dir = "/proc/asound";
 pub const axp_test_path = "/customer/app/axp_test";
 /// Names the host-test device in diagnostics.
 pub const device_display_name: []const u8 = "TEST HOST";
+/// Identifies the device the host test device stands in for.
+pub const id: []const u8 = "flip";
 /// Names the release profile the host test device stands in for.
 pub const profile_id: []const u8 = "armv7-neon-gnueabihf-glibc217";
 

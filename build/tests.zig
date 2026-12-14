@@ -3,6 +3,7 @@
 const std = @import("std");
 const modules = @import("modules.zig");
 const test_module = @import("test_module.zig");
+const device_profiles = @import("device_profiles.zig");
 
 /// Returns host artifacts needed by aggregate and package checks.
 pub const HostTests = struct {
@@ -57,6 +58,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     const install_host_updater = b.addInstallArtifact(host_updater_exe, .{});
 
     const test_step = b.step("test", "Run all host-side tests");
+    addDeviceRegistryTest(b, test_step, optimize);
     _ = addTest(b, test_step, optimize, .{
         .root = "src/shared/release_paths_test.zig",
         .libc = true,
@@ -81,7 +83,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
 
     _ = addTest(b, test_step, optimize, .{ .root = "src/devices/brick_input_test.zig", .debug = true });
     _ = addTest(b, test_step, optimize, .{ .root = "src/devices/xu_mini_m_rotate_test.zig", .debug = true, .step = .{ "run-xu_mini_m_rotate_tests", "Run XU Mini M rotated blit host tests" } });
-    _ = addTest(b, test_step, optimize, .{ .root = "src/devices/xu_mini_m_test.zig", .debug = true, .imports = &.{ .{ .name = "log", .module = test_log_mod }, .{ .name = "device_profiles", .module = hostModule(b, optimize, .{ .root = "build/device_profiles.zig" }) } }, .step = .{ "run-xu_mini_m_tests", "Run XU Mini M device config host tests" } });
+    _ = addTest(b, test_step, optimize, .{ .root = "src/devices/xu_mini_m_test.zig", .debug = true, .imports = &.{.{ .name = "log", .module = test_log_mod }}, .step = .{ "run-xu_mini_m_tests", "Run XU Mini M device config host tests" } });
     _ = addTest(b, test_step, optimize, .{ .root = "src/devices/xu_mini_m_backend_test.zig", .debug = true, .step = .{ "run-xu_mini_m_backend_tests", "Run XU Mini M backend host tests" } });
     _ = addTest(b, test_step, optimize, .{ .root = "src/devices/xu_mini_m_input_test.zig", .debug = true, .imports = &.{.{ .name = "log", .module = test_log_mod }}, .step = .{ "run-xu_mini_m_input_tests", "Run XU Mini M input host tests" } });
 
@@ -1874,4 +1876,40 @@ fn addTest(b: *std.Build, test_step: *std.Build.Step, optimize: std.builtin.Opti
     if (spec.aggregate) test_step.dependOn(&run.step);
     if (spec.step) |decl| b.step(decl[0], decl[1]).dependOn(&run.step);
     return .{ .compile = compile, .run = run };
+}
+
+/// Checks every copy of the profile names outside Zig against the device list.
+fn addDeviceRegistryTest(b: *std.Build, test_step: *std.Build.Step, optimize: std.builtin.OptimizeMode) void {
+    const devices = comptime std.enums.values(modules.Device);
+    var device_ids: [devices.len][]const u8 = undefined;
+    var profile_ids: [devices.len][]const u8 = undefined;
+    var start_scripts: [devices.len][]const u8 = undefined;
+    for (devices, 0..) |device, index| {
+        const profile = device_profiles.profileFor(device);
+        device_ids[index] = profile.device_id;
+        profile_ids[index] = profile.id;
+        start_scripts[index] = profile.start_script orelse "";
+    }
+    const registry = b.addOptions();
+    registry.addOption([]const []const u8, "device_ids", &device_ids);
+    registry.addOption([]const []const u8, "profile_ids", &profile_ids);
+    registry.addOption([]const []const u8, "start_scripts", &start_scripts);
+    const added = addTest(b, test_step, optimize, .{
+        .root = "tools/device_registry_test.zig",
+        .debug = true,
+        .imports = &.{.{ .name = "release_layout", .module = hostModule(b, optimize, .{ .root = "tools/release_layout.zig" }) }},
+        .step = .{ "run-device_registry_tests", "Check every copy of the profile names lists every device" },
+    });
+    const root = added.compile.root_module;
+    root.addOptions("device_registry", registry);
+    // Anonymous imports make an edit to a checked file rerun the test.
+    for ([_][2][]const u8{
+        .{ "devices_toml", "bootstrap/devices.toml" },
+        .{ "supervisor", "bootstrap/argon-supervisor" },
+        .{ "verify_bundle", "tools/ci/verify_bundle.py" },
+        .{ "dist_layout_test", "tools/ci/dist_layout_test.sh" },
+    }) |file| root.addAnonymousImport(file[0], .{ .root_source_file = b.path(file[1]) });
+    for (start_scripts) |script| {
+        if (script.len != 0) root.addAnonymousImport(script, .{ .root_source_file = b.path(script) });
+    }
 }

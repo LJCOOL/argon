@@ -1,7 +1,8 @@
 //! Defines XU Mini M hardware paths.
 
 const Config = @import("config.zig");
-const _shared = @import("shared.zig");
+const paths = @import("paths.zig");
+const identity = @import("xu_mini_m/identity.zig");
 const linux = @import("std").os.linux;
 const evdev = @import("linux_input/evdev.zig");
 
@@ -16,7 +17,7 @@ pub const config = Config.DeviceConfig{
     .input_device = "/tmp/argon-input",
     // The 480x640 portrait panel shows the 640x480 logical screen a quarter turn clockwise; the display applies it.
     .panel_orientation = .rotated_90,
-    .device_display_name = "XU MINI M",
+    .device_display_name = identity.display_name,
     .capabilities = .{
         // "rockchip,rk817-codec Headphones" reports SW_HEADPHONE_INSERT, inverted (see `pluggedFromSwitches`).
         .headphone_jack = true,
@@ -57,8 +58,10 @@ pub const config = Config.DeviceConfig{
     },
 };
 
+/// Identifies the device.
+pub const id = identity.id;
 /// Names the release profile this build belongs to.
-pub const profile_id: []const u8 = "aarch64-a35-gnu-glibc217";
+pub const profile_id = identity.profile_id;
 
 /// Is empty: the XU Mini M has no lid sensor.
 pub const hall_sensor_sysfs = "";
@@ -70,7 +73,7 @@ pub const alsa_card_dir = "/proc/asound";
 pub const axp_test_path = "";
 
 /// Names the device for diagnostics.
-pub const device_display_name: []const u8 = "XU MINI M";
+pub const device_display_name: []const u8 = identity.display_name;
 
 /// Exposes cpufreq clock limits; the PLL overclock path is unsupported.
 pub const cpu_clock = @import("xu_mini_m_cpu_clock.zig");
@@ -111,15 +114,15 @@ pub fn pluggedFromSwitches(bits: [8]u8) bool {
 }
 
 /// Keeps XU Mini M brightness apart from other devices' on a shared card.
-pub const brightness_persist_path = _shared.data_path ++ "/brightness-xu_mini_m";
+pub const brightness_persist_path = paths.levelPath("brightness", identity.storage_tag);
 /// Keeps XU Mini M volume apart from other devices' on a shared card.
-pub const volume_persist_path = _shared.data_path ++ "/volume-xu_mini_m";
+pub const volume_persist_path = paths.levelPath("volume", identity.storage_tag);
 
 /// Keeps the XU Mini M UI scale apart in the shared settings file.
-pub const ui_scale_setting_key = "ui_scale_xu_mini_m";
+pub const ui_scale_setting_key = paths.uiScaleKey(identity.storage_tag);
 
 /// Re-exports the held-key query.
-pub const isKeyHeld = _shared.isKeyHeld;
+pub const isKeyHeld = paths.isKeyHeld;
 
 const sticks = @import("linux_input/sticks.zig");
 const stick_retry_ms = 1000;

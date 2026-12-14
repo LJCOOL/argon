@@ -2,11 +2,20 @@
 
 const std = @import("std");
 const modules = @import("modules.zig");
+const identities = .{
+    @import("../src/devices/flip/identity.zig"),
+    @import("../src/devices/brick/identity.zig"),
+    @import("../src/devices/xu_mini_m/identity.zig"),
+};
 
 /// Describes how to compile application and core code for one device.
 pub const Profile = struct {
+    /// Identifies the device; equals its `modules.Device` tag.
+    device_id: []const u8,
     /// Names the release profile directory.
     id: []const u8,
+    /// Names the script that starts Argon from stock firmware and sets its profile; null uses the supervisor's default.
+    start_script: ?[]const u8,
     /// Selects the CPU architecture.
     cpu_arch: std.Target.Cpu.Arch,
     /// Selects the CPU model.
@@ -38,7 +47,9 @@ pub const Profile = struct {
 pub fn profileFor(device: modules.Device) Profile {
     return switch (device) {
         .flip => .{
-            .id = "armv7-neon-gnueabihf-glibc217",
+            .device_id = identities[0].id,
+            .id = identities[0].profile_id,
+            .start_script = null,
             .cpu_arch = .arm,
             .cpu_model = &std.Target.arm.cpu.cortex_a7,
             .abi = .gnueabihf,
@@ -48,7 +59,9 @@ pub fn profileFor(device: modules.Device) Profile {
             .cpu_cflag = "-mcpu=cortex_a7",
         },
         .brick => .{
-            .id = "aarch64-gnu-glibc217",
+            .device_id = identities[1].id,
+            .id = identities[1].profile_id,
+            .start_script = "bootstrap/argon-brick-hook",
             .cpu_arch = .aarch64,
             .cpu_model = &std.Target.aarch64.cpu.cortex_a53,
             .abi = .gnu,
@@ -58,7 +71,9 @@ pub fn profileFor(device: modules.Device) Profile {
             .cpu_cflag = "-mcpu=cortex_a53",
         },
         .xu_mini_m => .{
-            .id = "aarch64-a35-gnu-glibc217",
+            .device_id = identities[2].id,
+            .id = identities[2].profile_id,
+            .start_script = "bootstrap/argon-xu-start",
             .cpu_arch = .aarch64,
             .cpu_model = &std.Target.aarch64.cpu.cortex_a35,
             .abi = .gnu,
@@ -68,4 +83,10 @@ pub fn profileFor(device: modules.Device) Profile {
             .cpu_cflag = "-mcpu=cortex_a35",
         },
     };
+}
+
+comptime {
+    for (std.enums.values(modules.Device)) |device| {
+        if (!std.mem.eql(u8, @tagName(device), profileFor(device).device_id)) @compileError("identity.zig names another device than " ++ @tagName(device));
+    }
 }

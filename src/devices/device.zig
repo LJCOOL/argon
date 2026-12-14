@@ -112,60 +112,62 @@ comptime {
     output_contract.require("AudioSink", AudioSink, &output_contract.audio_sink);
 }
 
-const _shared = @import("shared.zig");
+const _paths = @import("paths.zig");
 /// Resolves files in the selected versioned release.
 pub const release_paths = @import("release_paths");
 /// Re-exports the mounted SD-card root path.
-pub const sdcard_path = _shared.sdcard_path;
+pub const sdcard_path = _paths.sdcard_path;
 /// Re-exports the ROM collection directory.
-pub const roms_path = _shared.roms_path;
-pub const systems_user_path = _shared.systems_user_path;
-pub const themes_user_file = _shared.themes_user_file;
-pub const overlays_user_path = _shared.overlays_user_path;
+pub const roms_path = _paths.roms_path;
+pub const systems_user_path = _paths.systems_user_path;
+pub const themes_user_file = _paths.themes_user_file;
+pub const overlays_user_path = _paths.overlays_user_path;
 /// Re-exports the saved-game directory.
-pub const saves_path = _shared.saves_path;
+pub const saves_path = _paths.saves_path;
 /// Re-exports the savestate directory.
-pub const savestates_path = _shared.savestates_path;
+pub const savestates_path = _paths.savestates_path;
 /// Re-exports the BIOS directory.
-pub const bios_path = _shared.bios_path;
+pub const bios_path = _paths.bios_path;
 /// Re-exports the launcher log directory.
-pub const logs_path = _shared.logs_path;
+pub const logs_path = _paths.logs_path;
 /// Re-exports the Argon data directory.
-pub const data_path = _shared.data_path;
+pub const data_path = _paths.data_path;
 /// Re-exports the emulator PID file path.
-pub const emulator_pid_file = _shared.emulator_pid_file;
+pub const emulator_pid_file = _paths.emulator_pid_file;
 /// Re-exports the runner sleep-ready marker path.
-pub const sleep_ready_tmpfs_path = _shared.sleep_ready_tmpfs_path;
+pub const sleep_ready_tmpfs_path = _paths.sleep_ready_tmpfs_path;
 /// Re-exports the launcher singleton lock path.
-pub const launcher_lock_path = _shared.launcher_lock_path;
+pub const launcher_lock_path = _paths.launcher_lock_path;
 /// Re-exports the shutdown-request publication lock path.
-pub const shutdown_request_lock_path = _shared.shutdown_request_lock_path;
+pub const shutdown_request_lock_path = _paths.shutdown_request_lock_path;
 /// Re-exports the transient brightness value path.
-pub const brightness_tmpfs_path = _shared.brightness_tmpfs_path;
+pub const brightness_tmpfs_path = _paths.brightness_tmpfs_path;
 /// Re-exports the transient volume value path.
-pub const volume_tmpfs_path = _shared.volume_tmpfs_path;
+pub const volume_tmpfs_path = _paths.volume_tmpfs_path;
 /// Re-exports the transient battery value path.
-pub const battery_tmpfs_path = _shared.battery_tmpfs_path;
+pub const battery_tmpfs_path = _paths.battery_tmpfs_path;
 /// Re-exports the transient charging state path.
-pub const charging_tmpfs_path = _shared.charging_tmpfs_path;
+pub const charging_tmpfs_path = _paths.charging_tmpfs_path;
 /// Re-exports the transient internal-mute state path.
-pub const internal_audio_mute_tmpfs_path = _shared.internal_audio_mute_tmpfs_path;
+pub const internal_audio_mute_tmpfs_path = _paths.internal_audio_mute_tmpfs_path;
 /// Re-exports the transient shutdown-request path.
-pub const shutdown_requested_tmpfs_path = _shared.shutdown_requested_tmpfs_path;
+pub const shutdown_requested_tmpfs_path = _paths.shutdown_requested_tmpfs_path;
 /// Re-exports the shutdown-request staging path.
-pub const shutdown_requested_staging_tmpfs_path = _shared.shutdown_requested_staging_tmpfs_path;
+pub const shutdown_requested_staging_tmpfs_path = _paths.shutdown_requested_staging_tmpfs_path;
 /// Re-exports the last-game persistence path.
-pub const last_game_path = _shared.last_game_path;
+pub const last_game_path = _paths.last_game_path;
 /// Re-exports the latest-autosave persistence path.
-pub const last_autosave_path = _shared.last_autosave_path;
+pub const last_autosave_path = _paths.last_autosave_path;
 /// Re-exports the recents persistence path.
-pub const recents_path = _shared.recents_path;
+pub const recents_path = _paths.recents_path;
 
 const _hw = switch (build_ops.device) {
     .flip => @import("flip.zig"),
     .brick => @import("brick.zig"),
     .xu_mini_m => @import("xu_mini_m.zig"),
 };
+/// Identifies the device this build is for.
+pub const id = _hw.id;
 /// Re-exports the release profile this build belongs to.
 pub const profile_id = _hw.profile_id;
 /// Re-exports the device hall-sensor control path.

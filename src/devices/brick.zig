@@ -4,7 +4,8 @@ const std = @import("std");
 const linux = std.os.linux;
 const Config = @import("config.zig");
 const evdev = @import("linux_input/evdev.zig");
-const _shared = @import("shared.zig");
+const paths = @import("paths.zig");
+const identity = @import("brick/identity.zig");
 
 /// Supplies the TrimUI Brick hardware configuration.
 pub const config = Config.DeviceConfig{
@@ -16,7 +17,7 @@ pub const config = Config.DeviceConfig{
     // The merged "Argon Input" device that `input.start` publishes.
     .input_device = "/tmp/argon-input",
     .panel_orientation = .upright,
-    .device_display_name = "BRICK",
+    .device_display_name = identity.display_name,
     .capabilities = .{
         .headphone_jack = true,
         .speaker_amp = false,
@@ -47,8 +48,10 @@ pub const config = Config.DeviceConfig{
     .KEY_POWER = 116,
 };
 
+/// Identifies the device.
+pub const id = identity.id;
 /// Names the release profile this build belongs to.
-pub const profile_id: []const u8 = "aarch64-gnu-glibc217";
+pub const profile_id = identity.profile_id;
 
 /// Is empty: the Brick has no lid sensor.
 pub const hall_sensor_sysfs = "";
@@ -60,7 +63,7 @@ pub const alsa_card_dir = "/proc/asound";
 pub const axp_test_path = "";
 
 /// Names the device for diagnostics.
-pub const device_display_name: []const u8 = "BRICK";
+pub const device_display_name: []const u8 = identity.display_name;
 
 /// Exposes inert clock controls; the Brick has no SigmaStar PLL.
 pub const cpu_clock = @import("brick_cpu_clock.zig");
@@ -105,15 +108,15 @@ pub fn readHeadphonePlugged() ?bool {
 }
 
 /// Keeps Brick brightness apart from the Flip's on a shared card.
-pub const brightness_persist_path = _shared.data_path ++ "/brightness-brick";
+pub const brightness_persist_path = paths.levelPath("brightness", identity.storage_tag);
 /// Keeps Brick volume apart from the Flip's on a shared card.
-pub const volume_persist_path = _shared.data_path ++ "/volume-brick";
+pub const volume_persist_path = paths.levelPath("volume", identity.storage_tag);
 
 /// Keeps the Brick UI scale apart from the Flip's in the shared settings file.
-pub const ui_scale_setting_key = "ui_scale_brick";
+pub const ui_scale_setting_key = paths.uiScaleKey(identity.storage_tag);
 
 /// Re-exports the held-key query.
-pub const isKeyHeld = _shared.isKeyHeld;
+pub const isKeyHeld = paths.isKeyHeld;
 
 /// Merges the Brick input devices into one device at `config.input_device`.
 pub const input = struct {

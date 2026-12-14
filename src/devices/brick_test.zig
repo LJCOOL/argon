@@ -57,20 +57,19 @@ test "brick consumers read the merged input device" {
     try std.testing.expectEqualStrings("/tmp/argon-input", brick.config.input_device);
 }
 
-test "Brick levels persist apart from the Flip's" {
-    const flip = @import("flip.zig");
-    try std.testing.expect(std.mem.endsWith(u8, brick.brightness_persist_path, "/brightness-brick"));
-    try std.testing.expect(std.mem.endsWith(u8, brick.volume_persist_path, "/volume-brick"));
-    try std.testing.expect(!std.mem.eql(u8, brick.brightness_persist_path, flip.brightness_persist_path));
-    try std.testing.expect(!std.mem.eql(u8, brick.volume_persist_path, flip.volume_persist_path));
+test "saved settings keep their names on every device" {
+    inline for (.{
+        .{ @import("flip.zig"), "brightness", "volume", "ui_scale" },
+        .{ brick, "brightness-brick", "volume-brick", "ui_scale_brick" },
+        .{ @import("xu_mini_m.zig"), "brightness-xu_mini_m", "volume-xu_mini_m", "ui_scale_xu_mini_m" },
+    }) |case| {
+        try std.testing.expectEqualStrings("/mnt/SDCARD/.data/" ++ case[1], case[0].brightness_persist_path);
+        try std.testing.expectEqualStrings("/mnt/SDCARD/.data/" ++ case[2], case[0].volume_persist_path);
+        try std.testing.expectEqualStrings(case[3], case[0].ui_scale_setting_key);
+    }
 }
 
 test "headphone switch bit 2 reads as plugged" {
     try std.testing.expect(brick.headphoneInserted(.{ 0b100, 0, 0, 0, 0, 0, 0, 0 }));
     try std.testing.expect(!brick.headphoneInserted(.{ 0b010, 0, 0, 0, 0, 0, 0, 0 }));
-}
-
-test "Brick UI scale is stored under its own key" {
-    try std.testing.expectEqualStrings("ui_scale_brick", brick.ui_scale_setting_key);
-    try std.testing.expectEqualStrings("ui_scale", @import("flip.zig").ui_scale_setting_key);
 }

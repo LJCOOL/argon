@@ -677,8 +677,8 @@ pub const RealGpu = struct {
         self.dpy = a.eglGetDisplay(gles.EGL_DEFAULT_DISPLAY);
         if (self.dpy == null or a.eglInitialize(self.dpy, null, null) == 0) return self.refuse("eglInitialize", .{});
         const cfg_attrs = [_]gles.EGLint{
-            gles.EGL_RED_SIZE,     8,                       gles.EGL_GREEN_SIZE,      8,                        gles.EGL_BLUE_SIZE, 8,
-            gles.EGL_ALPHA_SIZE,   8,                       gles.EGL_SURFACE_TYPE,    gles.EGL_PBUFFER_BIT,     gles.EGL_RENDERABLE_TYPE, gles.EGL_OPENGL_ES2_BIT,
+            gles.EGL_RED_SIZE,   8, gles.EGL_GREEN_SIZE,   8,                    gles.EGL_BLUE_SIZE,       8,
+            gles.EGL_ALPHA_SIZE, 8, gles.EGL_SURFACE_TYPE, gles.EGL_PBUFFER_BIT, gles.EGL_RENDERABLE_TYPE, gles.EGL_OPENGL_ES2_BIT,
             gles.EGL_NONE,
         };
         var cfg: gles.Handle = null;
@@ -863,12 +863,12 @@ pub const RealGpu = struct {
     fn importImage(self: *RealGpu, fd: i32, width: u32, height: u32, stride: u32) ?gles.Handle {
         if (fd < 0) return null;
         const attrs = [_]gles.EGLint{
-            gles.EGL_WIDTH,                    @intCast(width),
-            gles.EGL_HEIGHT,                   @intCast(height),
-            gles.EGL_LINUX_DRM_FOURCC_EXT,     gles.DRM_FORMAT_ARGB8888,
-            gles.EGL_DMA_BUF_PLANE0_FD_EXT,    fd,
+            gles.EGL_WIDTH,                     @intCast(width),
+            gles.EGL_HEIGHT,                    @intCast(height),
+            gles.EGL_LINUX_DRM_FOURCC_EXT,      gles.DRM_FORMAT_ARGB8888,
+            gles.EGL_DMA_BUF_PLANE0_FD_EXT,     fd,
             gles.EGL_DMA_BUF_PLANE0_OFFSET_EXT, 0,
-            gles.EGL_DMA_BUF_PLANE0_PITCH_EXT, @intCast(stride),
+            gles.EGL_DMA_BUF_PLANE0_PITCH_EXT,  @intCast(stride),
             gles.EGL_NONE,
         };
         const image = self.api.eglCreateImageKHR(self.dpy, null, gles.EGL_LINUX_DMA_BUF_EXT, null, &attrs);

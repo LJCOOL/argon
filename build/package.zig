@@ -94,7 +94,7 @@ pub fn register(b: *std.Build, config: modules.Config, releases: std.EnumArray(m
     const argon_pushed = " && test -n \"$(git -C vendor/argon branch -r --contains HEAD)\"" ++
         " || { echo 'vendor/argon HEAD is not pushed; push it or pass -Dallow-unpushed-argon' >&2; exit 1; }";
     const preflight = b.addSystemCommand(&.{
-        "sh", "-c",
+        "sh",                                                                              "-c",
         b.fmt("{s}{s}", .{ argon_clean, if (allow_unpushed_argon) "" else argon_pushed }),
     });
     assembly_step.dependOn(&preflight.step);

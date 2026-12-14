@@ -55,6 +55,16 @@ pub const last_autosave_path = data_path ++ "/last_autosave";
 /// Identifies the recents persistence file.
 pub const recents_path = data_path ++ "/recents";
 
+/// Returns the saved-level file for `name`, suffixed with the device's storage tag when it has one.
+pub fn levelPath(comptime name: []const u8, comptime tag: ?[]const u8) [:0]const u8 {
+    return data_path ++ "/" ++ name ++ if (tag) |t| "-" ++ t else "";
+}
+
+/// Returns the settings key that stores a device's UI scale.
+pub fn uiScaleKey(comptime tag: ?[]const u8) []const u8 {
+    return "ui_scale" ++ if (tag) |t| "_" ++ t else "";
+}
+
 /// Reports whether evdev key `code` is currently held on `fd`; false when the query fails.
 pub fn isKeyHeld(fd: i32, code: u16) bool {
     const key_max = 0x2ff;

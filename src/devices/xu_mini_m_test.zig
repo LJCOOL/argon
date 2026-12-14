@@ -1,6 +1,5 @@
 const std = @import("std");
 const xu = @import("xu_mini_m.zig");
-const device_profiles = @import("device_profiles");
 
 test "xu config matches spec" {
     const c = xu.config;
@@ -28,10 +27,6 @@ test "xu config matches spec" {
     try std.testing.expectEqualStrings("aarch64-a35-gnu-glibc217", xu.profile_id);
 }
 
-test "profile id matches device_profiles" {
-    try std.testing.expectEqualStrings(device_profiles.profileFor(.xu_mini_m).id, xu.profile_id);
-}
-
 test "the jack switch reads set when nothing is plugged in" {
     try std.testing.expect(!xu.pluggedFromSwitches(.{ 1 << 2, 0, 0, 0, 0, 0, 0, 0 }));
     try std.testing.expect(xu.pluggedFromSwitches(@splat(0)));
@@ -40,9 +35,9 @@ test "the jack switch reads set when nothing is plugged in" {
 test "key codes unique" {
     const c = xu.config;
     const codes = [_]u16{
-        c.KEY_L,    c.KEY_L2,   c.KEY_R2,    c.KEY_R,      c.KEY_VOL_UP, c.KEY_VOL_DOWN,
-        c.KEY_MENU, c.KEY_UP,   c.KEY_RIGHT, c.KEY_DOWN,   c.KEY_LEFT,   c.KEY_X,
-        c.KEY_A,    c.KEY_B,    c.KEY_Y,     c.KEY_SELECT, c.KEY_START,  c.KEY_POWER,
+        c.KEY_L,    c.KEY_L2, c.KEY_R2,    c.KEY_R,      c.KEY_VOL_UP, c.KEY_VOL_DOWN,
+        c.KEY_MENU, c.KEY_UP, c.KEY_RIGHT, c.KEY_DOWN,   c.KEY_LEFT,   c.KEY_X,
+        c.KEY_A,    c.KEY_B,  c.KEY_Y,     c.KEY_SELECT, c.KEY_START,  c.KEY_POWER,
     };
     for (codes, 0..) |a, i| for (codes[i + 1 ..]) |b| try std.testing.expect(a != b);
 }

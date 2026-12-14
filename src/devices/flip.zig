@@ -13,7 +13,7 @@ pub const config = Config.DeviceConfig{
     .fb_device = "/dev/fb0",
     .input_device = "/dev/input/event0",
     .panel_orientation = .rotated_180,
-    .device_display_name = "MINI FLIP",
+    .device_display_name = identity.display_name,
     .capabilities = .{
         .headphone_jack = true,
         .speaker_amp = true,
@@ -43,14 +43,17 @@ pub const config = Config.DeviceConfig{
     .KEY_POWER = 116,
 };
 
-const _shared = @import("shared.zig");
+const paths = @import("paths.zig");
+const identity = @import("flip/identity.zig");
 /// Identifies persistent brightness state.
-pub const brightness_persist_path = _shared.data_path ++ "/brightness";
+pub const brightness_persist_path = paths.levelPath("brightness", identity.storage_tag);
 /// Identifies persistent volume state.
-pub const volume_persist_path = _shared.data_path ++ "/volume";
+pub const volume_persist_path = paths.levelPath("volume", identity.storage_tag);
 
+/// Identifies the device.
+pub const id = identity.id;
 /// Names the release profile this build belongs to.
-pub const profile_id: []const u8 = "armv7-neon-gnueabihf-glibc217";
+pub const profile_id = identity.profile_id;
 
 /// Identifies Mini Flip hall-sensor sysfs node.
 pub const hall_sensor_sysfs = "/sys/devices/soc0/soc/soc:hall-mh248/hallvalue";
@@ -62,7 +65,7 @@ pub const alsa_card_dir = "/proc/asound";
 pub const axp_test_path = "/customer/app/axp_test";
 
 /// Names the device for diagnostics.
-pub const device_display_name: []const u8 = "MINI FLIP";
+pub const device_display_name: []const u8 = identity.display_name;
 
 /// Exposes the SigmaStar PLL clock controls.
 pub const cpu_clock = @import("flip_cpu_clock.zig");
@@ -105,10 +108,10 @@ pub fn enableSpeakerAmp() void {
 }
 
 /// Names the settings key that stores the UI scale.
-pub const ui_scale_setting_key = "ui_scale";
+pub const ui_scale_setting_key = paths.uiScaleKey(identity.storage_tag);
 
 /// Re-exports the held-key query.
-pub const isKeyHeld = _shared.isKeyHeld;
+pub const isKeyHeld = paths.isKeyHeld;
 
 /// Reads the headphone jack line, returning true when a plug is present.
 /// Is empty: this device reads its battery through `axp_test_path`.
