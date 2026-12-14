@@ -68,8 +68,3 @@ test "saved settings keep their names on every device" {
         try std.testing.expectEqualStrings(case[3], case[0].ui_scale_setting_key);
     }
 }
-
-test "headphone switch bit 2 reads as plugged" {
-    try std.testing.expect(brick.headphoneInserted(.{ 0b100, 0, 0, 0, 0, 0, 0, 0 }));
-    try std.testing.expect(!brick.headphoneInserted(.{ 0b010, 0, 0, 0, 0, 0, 0, 0 }));
-}

@@ -111,7 +111,7 @@ pub fn enableSpeakerAmp() void {
 pub const ui_scale_setting_key = paths.uiScaleKey(identity.storage_tag);
 
 /// Re-exports the held-key query.
-pub const isKeyHeld = paths.isKeyHeld;
+pub const isKeyHeld = @import("linux_input/held_key.zig").isKeyHeld;
 
 /// Reads the headphone jack line, returning true when a plug is present.
 /// Is empty: this device reads its battery through `axp_test_path`.

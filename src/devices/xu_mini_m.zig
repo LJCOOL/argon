@@ -19,7 +19,7 @@ pub const config = Config.DeviceConfig{
     .panel_orientation = .rotated_90,
     .device_display_name = identity.display_name,
     .capabilities = .{
-        // "rockchip,rk817-codec Headphones" reports SW_HEADPHONE_INSERT, inverted (see `pluggedFromSwitches`).
+        // "rockchip,rk817-codec Headphones" reports SW_HEADPHONE_INSERT, inverted (see `jack`).
         .headphone_jack = true,
         // The codec's Playback Path boots OFF; the backend's writeMuteGpio routes it once the jack state is known.
         .speaker_amp = false,
@@ -88,30 +88,10 @@ pub const suspend_state_path = "";
 /// Names the battery status file.
 pub const battery_status_path = "/sys/class/power_supply/battery/status";
 
-const jack_name = "rockchip,rk817-codec Headphones";
-var jack_path_buf: [32]u8 = undefined;
-var jack_path: ?[:0]const u8 = null;
-
+// The device tree inverts the detect pin, so the switch clears on insertion.
+const jack = @import("linux_input/jack.zig").Jack(evdev.SystemOps, .{ .name = "rockchip,rk817-codec Headphones", .inverted = true });
 /// Reads the jack switch; null when the jack device or its switch state is unreadable.
-pub fn readHeadphonePlugged() ?bool {
-    if (jack_path == null) jack_path = evdev.findByName(jack_name, &jack_path_buf);
-    const path = jack_path orelse return null;
-    const rc: isize = @bitCast(linux.open(path, .{ .ACCMODE = .RDONLY, .NONBLOCK = true, .CLOEXEC = true }, 0));
-    if (rc < 0) {
-        jack_path = null;
-        return null;
-    }
-    const fd: i32 = @intCast(rc);
-    defer _ = linux.close(fd);
-    const bits = evdev.switchBits(fd) orelse return null;
-    return pluggedFromSwitches(bits);
-}
-
-/// Decodes the jack state from the evdev switch bitmap.
-pub fn pluggedFromSwitches(bits: [8]u8) bool {
-    // SW_HEADPHONE_INSERT is bit 2. The device tree inverts the detect pin, so the switch clears on insertion.
-    return bits[0] & (1 << 2) == 0;
-}
+pub const readHeadphonePlugged = jack.read;
 
 /// Keeps XU Mini M brightness apart from other devices' on a shared card.
 pub const brightness_persist_path = paths.levelPath("brightness", identity.storage_tag);
@@ -122,51 +102,13 @@ pub const volume_persist_path = paths.levelPath("volume", identity.storage_tag);
 pub const ui_scale_setting_key = paths.uiScaleKey(identity.storage_tag);
 
 /// Re-exports the held-key query.
-pub const isKeyHeld = paths.isKeyHeld;
+pub const isKeyHeld = @import("linux_input/held_key.zig").isKeyHeld;
 
-const sticks = @import("linux_input/sticks.zig");
-const stick_retry_ms = 1000;
-var stick_fd: i32 = -1;
-var stick_retry_at_ms: i64 = 0;
-
+const stick_reader = @import("linux_input/stick_reader.zig").StickReader(evdev.SystemOps, input.xu_layout.layout);
 /// Reads both sticks' current positions from the gamepad, which stays open until `closeSticks`.
-/// Null when the gamepad is missing; a lookup repeats at most once a second.
-pub fn readSticks() ?Config.StickPositions {
-    const layout = comptime input.xu_layout.layout;
-    if (stick_fd < 0 and !openSticks(layout)) return null;
-    var positions: [4]i16 = undefined;
-    for (layout.sticks.?.axes(), &positions) |axis, *position| {
-        const state = evdev.readAxis(stick_fd, axis.code) orelse {
-            closeSticks();
-            return null;
-        };
-        position.* = sticks.scale(state, axis.invert);
-    }
-    return .{ .left_x = positions[0], .left_y = positions[1], .right_x = positions[2], .right_y = positions[3] };
-}
-
+pub const readSticks = stick_reader.read;
 /// Closes the gamepad `readSticks` opened.
-pub fn closeSticks() void {
-    if (stick_fd >= 0) _ = linux.close(stick_fd);
-    stick_fd = -1;
-}
-
-fn openSticks(comptime layout: @import("linux_input/input_translate.zig").Layout) bool {
-    var ts: linux.timespec = undefined;
-    _ = linux.clock_gettime(.MONOTONIC, &ts);
-    const now_ms = @as(i64, ts.sec) * 1000 + @divTrunc(@as(i64, ts.nsec), 1_000_000);
-    if (now_ms < stick_retry_at_ms) return false;
-    stick_retry_at_ms = now_ms + stick_retry_ms;
-    const name = comptime for (layout.sources) |s| {
-        if (s.source == .player) break s.name;
-    } else unreachable;
-    var path_buf: [32]u8 = undefined;
-    const path = evdev.findByName(name, &path_buf) orelse return false;
-    const rc: isize = @bitCast(linux.open(path, .{ .ACCMODE = .RDONLY, .NONBLOCK = true, .CLOEXEC = true }, 0));
-    if (rc < 0) return false;
-    stick_fd = @intCast(rc);
-    return true;
-}
+pub const closeSticks = stick_reader.close;
 
 /// Merges the XU Mini M input devices into one device at `config.input_device`.
 pub const input = struct {

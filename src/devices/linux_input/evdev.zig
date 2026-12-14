@@ -5,6 +5,7 @@ const linux = std.os.linux;
 const IOCTL = linux.IOCTL;
 const translate = @import("input_translate.zig");
 const sticks = @import("sticks.zig");
+const evdev = @This();
 
 /// Requests a device name of up to 256 bytes.
 pub const EVIOCGNAME_256: u32 = IOCTL.IOR('E', 0x06, [256]u8);
@@ -72,3 +73,28 @@ pub fn switchBits(fd: i32) ?[8]u8 {
     if (!ok(linux.ioctl(fd, EVIOCGSW_8, @intFromPtr(&bits)))) return null;
     return bits;
 }
+
+/// Supplies the real device calls to the shared jack and stick readers.
+pub const SystemOps = struct {
+    pub const findByName = evdev.findByName;
+    pub const switchBits = evdev.switchBits;
+    pub const readAxis = evdev.readAxis;
+
+    /// Opens an input node for polling its state; null when it cannot be opened.
+    pub fn open(path: [:0]const u8) ?i32 {
+        const rc = linux.open(path, .{ .ACCMODE = .RDONLY, .NONBLOCK = true, .CLOEXEC = true }, 0);
+        return if (ok(rc)) @intCast(rc) else null;
+    }
+
+    /// Closes an input node.
+    pub fn close(fd: i32) void {
+        _ = linux.close(fd);
+    }
+
+    /// Returns the monotonic clock in milliseconds.
+    pub fn nowMs() i64 {
+        var ts: linux.timespec = undefined;
+        _ = linux.clock_gettime(.MONOTONIC, &ts);
+        return @as(i64, ts.sec) * 1000 + @divTrunc(@as(i64, ts.nsec), 1_000_000);
+    }
+};

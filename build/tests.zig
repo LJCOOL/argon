@@ -95,6 +95,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     _ = addTest(b, test_step, optimize, .{ .root = "src/devices/xu_mini_m_input_test.zig", .debug = true, .imports = &.{.{ .name = "log", .module = test_log_mod }}, .step = .{ "run-xu_mini_m_input_tests", "Run XU Mini M input host tests" } });
 
     _ = addTest(b, test_step, optimize, .{ .root = "src/devices/common/level_store_test.zig", .debug = true, .step = .{ "run-level_store_tests", "Run the saved volume and brightness file tests" } });
+    _ = addTest(b, test_step, optimize, .{ .root = "src/devices/linux_input_test.zig", .debug = true, .step = .{ "run-linux_input_tests", "Run the shared headphone jack and stick reader tests" } });
     _ = addTest(b, test_step, optimize, .{ .root = "src/devices/brick_audio_test.zig", .debug = true });
 
     const host_brick_disp_mod = hostModule(b, optimize, .{ .root = "src/devices/brick/disp.zig", .debug = true });
