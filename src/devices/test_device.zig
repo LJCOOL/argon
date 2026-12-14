@@ -120,8 +120,6 @@ pub const config = DeviceConfig{
 pub const sdcard_path = "/mnt/SDCARD";
 /// Identifies the host-test ROM collection.
 pub const roms_path = sdcard_path ++ "/Roms";
-/// Identifies the host-test system collection.
-pub const systems_path = sdcard_path ++ "/.systems";
 /// Holds user system packages dropped onto the SD card.
 pub const systems_user_path = sdcard_path ++ "/Systems";
 /// Holds user themes added to the SD card root.
@@ -138,8 +136,6 @@ pub const bios_path = sdcard_path ++ "/Bios";
 pub const logs_path = sdcard_path ++ "/.logs";
 /// Identifies the host-test data directory.
 pub const data_path = sdcard_path ++ "/.data";
-/// Identifies the host-test system directory.
-pub const system_path = sdcard_path ++ "/.system";
 /// Identifies the host-test emulator PID file.
 pub const emulator_pid_file = "/tmp/argon-emulator.pid";
 pub const sleep_ready_tmpfs_path = "/tmp/argon-sleep-ready";
@@ -165,39 +161,16 @@ pub const shutdown_requested_staging_tmpfs_path = "/tmp/argon-shutdown-requested
 pub const brightness_persist_path = data_path ++ "/brightness";
 /// Identifies persistent host-test volume state.
 pub const volume_persist_path = data_path ++ "/volume";
-/// Identifies persistent host-test browse mode.
-pub const browse_mode_path = data_path ++ "/browse_mode";
 /// Identifies the host-test last-game file.
 pub const last_game_path = data_path ++ "/last_game";
 /// Identifies the host-test latest-autosave file.
 pub const last_autosave_path = data_path ++ "/last_autosave";
 /// Identifies the host-test recents file.
 pub const recents_path = data_path ++ "/recents";
-/// Identifies the host-test update archive.
-pub const update_archive_path = sdcard_path ++ "/argon.zip";
-/// Identifies host-test update state.
-pub const update_dir_path = sdcard_path ++ "/.updates";
-/// Identifies host-test update staging.
-pub const update_staging_path = update_dir_path ++ "/staging";
-/// Identifies host-test update rollback.
-pub const update_rollback_path = update_dir_path ++ "/rollback";
-/// Identifies host-test rejected archives.
-pub const update_rejected_path = update_dir_path ++ "/rejected";
-/// Identifies host-test transaction state.
-pub const update_transaction_path = update_dir_path ++ "/transaction";
-/// Identifies host-test installed version state.
-pub const update_installed_version_path = update_dir_path ++ "/installed-version";
-/// Identifies host-test boot acknowledgement.
-/// Identifies host-test update status.
-pub const update_status_path = update_dir_path ++ "/status";
 /// Identifies the host-test hall-sensor node.
 pub const hall_sensor_sysfs = "/sys/devices/soc0/soc/soc:hall-mh248/hallvalue";
-/// Identifies the host-test brightness control node.
-pub const brightness_path = "/sys/class/pwm/pwmchip0/pwm0/duty_cycle";
 /// Identifies the host-test ALSA card directory.
 pub const alsa_card_dir = "/proc/asound";
-/// Identifies the host-test mixer executable.
-pub const amixer_path = "/usr/bin/amixer";
 /// Identifies the host-test power-management executable.
 pub const axp_test_path = "/customer/app/axp_test";
 /// Names the host-test device in diagnostics.

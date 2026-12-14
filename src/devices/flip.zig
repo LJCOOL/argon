@@ -43,110 +43,11 @@ pub const config = Config.DeviceConfig{
     .KEY_POWER = 116,
 };
 
-/// Gives display width in pixels.
-pub const screen_width: u32 = 752;
-/// Gives display height in pixels.
-pub const screen_height: u32 = 560;
-/// Gives framebuffer bytes per pixel.
-pub const bytes_per_pixel: u32 = 4;
-/// Selects the Mini Flip framebuffer node.
-pub const fb_device = "/dev/fb0";
-/// Selects the input event node.
-pub const input_device = "/dev/input/event0";
-
-/// Gives Linux keycode for left shoulder.
-pub const KEY_L: u16 = 18;
-/// Gives Linux keycode for left trigger.
-pub const KEY_L2: u16 = 15;
-/// Gives Linux keycode for right trigger.
-pub const KEY_R2: u16 = 14;
-/// Gives Linux keycode for right shoulder.
-pub const KEY_R: u16 = 20;
-/// Gives Linux keycode for volume increase.
-pub const KEY_VOL_UP: u16 = 115;
-/// Gives Linux keycode for volume decrease.
-pub const KEY_VOL_DOWN: u16 = 114;
-/// Gives Linux keycode for menu.
-pub const KEY_MENU: u16 = 1;
-/// Gives Linux keycode for up.
-pub const KEY_UP: u16 = 103;
-/// Gives Linux keycode for right.
-pub const KEY_RIGHT: u16 = 106;
-/// Gives Linux keycode for down.
-pub const KEY_DOWN: u16 = 108;
-/// Gives Linux keycode for left.
-pub const KEY_LEFT: u16 = 105;
-/// Gives Linux keycode for X.
-pub const KEY_X: u16 = 42;
-/// Gives Linux keycode for A.
-pub const KEY_A: u16 = 57;
-/// Gives Linux keycode for B.
-pub const KEY_B: u16 = 29;
-/// Gives Linux keycode for Y.
-pub const KEY_Y: u16 = 56;
-/// Gives Linux keycode for select.
-pub const KEY_SELECT: u16 = 97;
-/// Gives Linux keycode for start.
-pub const KEY_START: u16 = 28;
-/// Gives Linux keycode for power.
-pub const KEY_POWER: u16 = 116;
-
 const _shared = @import("shared.zig");
-/// Re-exports the mounted SD-card root path.
-pub const sdcard_path = _shared.sdcard_path;
-/// Re-exports the ROM collection directory.
-pub const roms_path = _shared.roms_path;
-/// Re-exports the system collection directory.
-pub const systems_path = _shared.systems_path;
-pub const systems_user_path = _shared.systems_user_path;
-pub const themes_user_file = _shared.themes_user_file;
-pub const overlays_user_path = _shared.overlays_user_path;
-/// Re-exports the saved-game directory.
-pub const saves_path = _shared.saves_path;
-/// Re-exports the savestate directory.
-pub const savestates_path = _shared.savestates_path;
-/// Re-exports the BIOS directory.
-pub const bios_path = _shared.bios_path;
-/// Re-exports the launcher log directory.
-pub const logs_path = _shared.logs_path;
-/// Re-exports the Argon data directory.
-pub const data_path = _shared.data_path;
-/// Re-exports the installed system directory.
-pub const system_path = _shared.system_path;
-/// Re-exports the emulator PID file path.
-pub const emulator_pid_file = _shared.emulator_pid_file;
-/// Re-exports the runner sleep-ready marker path.
-pub const sleep_ready_tmpfs_path = _shared.sleep_ready_tmpfs_path;
-/// Re-exports the launcher singleton lock path.
-pub const launcher_lock_path = _shared.launcher_lock_path;
-/// Re-exports the shutdown-request publication lock path.
-pub const shutdown_request_lock_path = _shared.shutdown_request_lock_path;
-/// Re-exports the transient brightness value path.
-pub const brightness_tmpfs_path = _shared.brightness_tmpfs_path;
-/// Re-exports the transient volume value path.
-pub const volume_tmpfs_path = _shared.volume_tmpfs_path;
-/// Re-exports the transient battery value path.
-pub const battery_tmpfs_path = _shared.battery_tmpfs_path;
-/// Re-exports the transient charging state path.
-pub const charging_tmpfs_path = _shared.charging_tmpfs_path;
-/// Re-exports the transient internal-mute state path.
-pub const internal_audio_mute_tmpfs_path = _shared.internal_audio_mute_tmpfs_path;
-/// Re-exports the transient shutdown-request path.
-pub const shutdown_requested_tmpfs_path = _shared.shutdown_requested_tmpfs_path;
-/// Re-exports the shutdown-request staging path.
-pub const shutdown_requested_staging_tmpfs_path = _shared.shutdown_requested_staging_tmpfs_path;
 /// Identifies persistent brightness state.
 pub const brightness_persist_path = _shared.data_path ++ "/brightness";
 /// Identifies persistent volume state.
 pub const volume_persist_path = _shared.data_path ++ "/volume";
-/// Re-exports the browse-mode persistence path.
-pub const browse_mode_path = _shared.browse_mode_path;
-/// Re-exports the last-game persistence path.
-pub const last_game_path = _shared.last_game_path;
-/// Re-exports the latest-autosave persistence path.
-pub const last_autosave_path = _shared.last_autosave_path;
-/// Re-exports the recents persistence path.
-pub const recents_path = _shared.recents_path;
 
 /// Names the release profile this build belongs to.
 pub const profile_id: []const u8 = "armv7-neon-gnueabihf-glibc217";
@@ -154,14 +55,8 @@ pub const profile_id: []const u8 = "armv7-neon-gnueabihf-glibc217";
 /// Identifies Mini Flip hall-sensor sysfs node.
 pub const hall_sensor_sysfs = "/sys/devices/soc0/soc/soc:hall-mh248/hallvalue";
 
-/// Identifies Mini Flip brightness control node.
-pub const brightness_path = "/sys/class/pwm/pwmchip0/pwm0/duty_cycle";
-
 /// Identifies Mini Flip ALSA card directory.
 pub const alsa_card_dir = "/proc/asound";
-
-/// Identifies the Mini Flip mixer executable.
-pub const amixer_path = "/usr/bin/amixer";
 
 /// Identifies Mini Flip power-management executable.
 pub const axp_test_path = "/customer/app/axp_test";

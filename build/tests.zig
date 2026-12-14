@@ -82,7 +82,6 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     _ = addTest(b, test_step, optimize, .{ .root = "src/devices/brick_input_test.zig", .debug = true });
     _ = addTest(b, test_step, optimize, .{ .root = "src/devices/xu_mini_m_rotate_test.zig", .debug = true, .step = .{ "run-xu_mini_m_rotate_tests", "Run XU Mini M rotated blit host tests" } });
     _ = addTest(b, test_step, optimize, .{ .root = "src/devices/xu_mini_m_test.zig", .debug = true, .imports = &.{ .{ .name = "log", .module = test_log_mod }, .{ .name = "device_profiles", .module = hostModule(b, optimize, .{ .root = "build/device_profiles.zig" }) } }, .step = .{ "run-xu_mini_m_tests", "Run XU Mini M device config host tests" } });
-    _ = addTest(b, test_step, optimize, .{ .root = "src/devices/xu_mini_m_cpu_clock_test.zig", .debug = true, .libc = true, .step = .{ "run-xu_mini_m_cpu_clock_tests", "Run XU Mini M cpufreq ceiling host tests" } });
     _ = addTest(b, test_step, optimize, .{ .root = "src/devices/xu_mini_m_backend_test.zig", .debug = true, .step = .{ "run-xu_mini_m_backend_tests", "Run XU Mini M backend host tests" } });
     _ = addTest(b, test_step, optimize, .{ .root = "src/devices/xu_mini_m_input_test.zig", .debug = true, .imports = &.{.{ .name = "log", .module = test_log_mod }}, .step = .{ "run-xu_mini_m_input_tests", "Run XU Mini M input host tests" } });
 

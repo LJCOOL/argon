@@ -53,14 +53,8 @@ pub const profile_id: []const u8 = "aarch64-gnu-glibc217";
 /// Is empty: the Brick has no lid sensor.
 pub const hall_sensor_sysfs = "";
 
-/// Is empty: Brick brightness is a display-engine ioctl, not a sysfs node.
-pub const brightness_path = "";
-
 /// Identifies the Brick ALSA card directory.
 pub const alsa_card_dir = "/proc/asound";
-
-/// Identifies the Brick mixer executable.
-pub const amixer_path = "/usr/bin/amixer";
 
 /// Is empty: the Brick has no power-management test executable.
 pub const axp_test_path = "";

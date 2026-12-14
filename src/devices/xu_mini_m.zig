@@ -63,14 +63,8 @@ pub const profile_id: []const u8 = "aarch64-a35-gnu-glibc217";
 /// Is empty: the XU Mini M has no lid sensor.
 pub const hall_sensor_sysfs = "";
 
-/// Selects the backlight level node (max_brightness 100).
-pub const brightness_path = "/sys/class/backlight/backlight/brightness";
-
 /// Identifies the ALSA card directory.
 pub const alsa_card_dir = "/proc/asound";
-
-/// Identifies the mixer executable.
-pub const amixer_path = "/usr/bin/amixer";
 
 /// Is empty: the XU Mini M has no power-management test executable.
 pub const axp_test_path = "";

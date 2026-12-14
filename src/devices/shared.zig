@@ -7,8 +7,6 @@ const linux = std.os.linux;
 pub const sdcard_path = "/mnt/SDCARD";
 /// Identifies the ROM collection directory.
 pub const roms_path = sdcard_path ++ "/Roms";
-/// Identifies the system collection directory.
-pub const systems_path = sdcard_path ++ "/.systems";
 /// Holds user system packages dropped onto the SD card.
 pub const systems_user_path = sdcard_path ++ "/Systems";
 /// Holds user themes added to the SD card root.
@@ -25,8 +23,6 @@ pub const bios_path = sdcard_path ++ "/Bios";
 pub const logs_path = sdcard_path ++ "/.logs";
 /// Identifies the Argon data directory.
 pub const data_path = sdcard_path ++ "/.data";
-/// Identifies the installed system directory.
-pub const system_path = sdcard_path ++ "/.system";
 
 /// Identifies the transient emulator PID file.
 pub const emulator_pid_file = "/tmp/argon-emulator.pid";
@@ -52,31 +48,12 @@ pub const shutdown_requested_tmpfs_path = "/tmp/argon-shutdown-requested";
 /// Identifies the shutdown-request staging path.
 pub const shutdown_requested_staging_tmpfs_path = "/tmp/argon-shutdown-requested.tmp";
 
-/// Identifies persistent browse-mode state.
-pub const browse_mode_path = data_path ++ "/browse_mode";
 /// Identifies the last-game persistence file.
 pub const last_game_path = data_path ++ "/last_game";
 /// Identifies the latest-autosave persistence file.
 pub const last_autosave_path = data_path ++ "/last_autosave";
 /// Identifies the recents persistence file.
 pub const recents_path = data_path ++ "/recents";
-
-/// Identifies the root-level update archive.
-pub const update_archive_path = sdcard_path ++ "/argon.zip";
-/// Identifies durable update transaction state.
-pub const update_dir_path = sdcard_path ++ "/.updates";
-/// Identifies the update staging directory.
-pub const update_staging_path = update_dir_path ++ "/staging";
-/// Identifies the update rollback directory.
-pub const update_rollback_path = update_dir_path ++ "/rollback";
-/// Identifies quarantined update archives.
-pub const update_rejected_path = update_dir_path ++ "/rejected";
-/// Identifies the update transaction journal.
-pub const update_transaction_path = update_dir_path ++ "/transaction";
-/// Identifies the installed release version record.
-pub const update_installed_version_path = update_dir_path ++ "/installed-version";
-/// Identifies the update status record.
-pub const update_status_path = update_dir_path ++ "/status";
 
 /// Reports whether evdev key `code` is currently held on `fd`; false when the query fails.
 pub fn isKeyHeld(fd: i32, code: u16) bool {

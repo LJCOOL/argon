@@ -119,8 +119,6 @@ pub const release_paths = @import("release_paths");
 pub const sdcard_path = _shared.sdcard_path;
 /// Re-exports the ROM collection directory.
 pub const roms_path = _shared.roms_path;
-/// Re-exports the system collection directory.
-pub const systems_path = _shared.systems_path;
 pub const systems_user_path = _shared.systems_user_path;
 pub const themes_user_file = _shared.themes_user_file;
 pub const overlays_user_path = _shared.overlays_user_path;
@@ -134,8 +132,6 @@ pub const bios_path = _shared.bios_path;
 pub const logs_path = _shared.logs_path;
 /// Re-exports the Argon data directory.
 pub const data_path = _shared.data_path;
-/// Re-exports the installed system directory.
-pub const system_path = _shared.system_path;
 /// Re-exports the emulator PID file path.
 pub const emulator_pid_file = _shared.emulator_pid_file;
 /// Re-exports the runner sleep-ready marker path.
@@ -158,31 +154,12 @@ pub const internal_audio_mute_tmpfs_path = _shared.internal_audio_mute_tmpfs_pat
 pub const shutdown_requested_tmpfs_path = _shared.shutdown_requested_tmpfs_path;
 /// Re-exports the shutdown-request staging path.
 pub const shutdown_requested_staging_tmpfs_path = _shared.shutdown_requested_staging_tmpfs_path;
-/// Re-exports the browse-mode persistence path.
-pub const browse_mode_path = _shared.browse_mode_path;
 /// Re-exports the last-game persistence path.
 pub const last_game_path = _shared.last_game_path;
 /// Re-exports the latest-autosave persistence path.
 pub const last_autosave_path = _shared.last_autosave_path;
 /// Re-exports the recents persistence path.
 pub const recents_path = _shared.recents_path;
-/// Re-exports the root-level update archive path.
-pub const update_archive_path = _shared.update_archive_path;
-/// Re-exports durable update transaction state.
-pub const update_dir_path = _shared.update_dir_path;
-/// Re-exports the update staging directory.
-pub const update_staging_path = _shared.update_staging_path;
-/// Re-exports the update rollback directory.
-pub const update_rollback_path = _shared.update_rollback_path;
-/// Re-exports quarantined update archives.
-pub const update_rejected_path = _shared.update_rejected_path;
-/// Re-exports the update transaction journal.
-pub const update_transaction_path = _shared.update_transaction_path;
-/// Re-exports the installed release version record.
-pub const update_installed_version_path = _shared.update_installed_version_path;
-/// Re-exports the successful-boot marker.
-/// Re-exports the update status record.
-pub const update_status_path = _shared.update_status_path;
 
 const _hw = switch (build_ops.device) {
     .flip => @import("flip.zig"),
@@ -193,12 +170,8 @@ const _hw = switch (build_ops.device) {
 pub const profile_id = _hw.profile_id;
 /// Re-exports the device hall-sensor control path.
 pub const hall_sensor_sysfs = _hw.hall_sensor_sysfs;
-/// Re-exports the device brightness control path.
-pub const brightness_path = _hw.brightness_path;
 /// Re-exports the device ALSA card directory.
 pub const alsa_card_dir = _hw.alsa_card_dir;
-/// Re-exports the device mixer executable path.
-pub const amixer_path = _hw.amixer_path;
 /// Re-exports the device power-management test path.
 pub const axp_test_path = _hw.axp_test_path;
 /// Re-exports the device display name.
