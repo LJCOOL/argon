@@ -31,14 +31,9 @@ pub const device_display = display.Display(config.panel_orientation);
 /// Returns the device's hardware rotator, or null when the display copies on the CPU.
 pub const displayRotator = _hw.displayRotator;
 /// Reads the analog sticks' current positions; null without sticks or when the gamepad is unreadable.
-pub fn readSticks() ?StickPositions {
-    if (comptime @hasDecl(_hw, "readSticks")) return _hw.readSticks();
-    return null;
-}
+pub const readSticks = _hw.sticks.read;
 /// Releases the gamepad that `readSticks` opened; no-op without one.
-pub fn closeSticks() void {
-    if (comptime @hasDecl(_hw, "closeSticks")) _hw.closeSticks();
-}
+pub const closeSticks = _hw.sticks.close;
 /// Opens the configured framebuffer as this device's display.
 pub fn openDisplay() display.Error!device_display {
     if (sharedScreen()) |screen| return device_display.openFb(screen, displayRotator());
@@ -52,18 +47,11 @@ pub fn openDisplayPaged(page_count: u32) display.Error!device_display {
     return device_display.openPaged(config.fb_device, displayRotator(), page_count);
 }
 /// Returns the device's process-wide screen when it has one (the XU's DRM pages), else null.
-pub fn sharedScreen() ?display.Fb {
-    if (comptime @hasDecl(_hw, "displayScreen")) return _hw.displayScreen();
-    return null;
-}
+pub const sharedScreen = _hw.shared_screen.current;
 /// Lets this process (the launcher) use the device's shared screen; other processes stay on fbdev.
-pub fn useSharedScreen() void {
-    if (comptime @hasDecl(_hw, "useDisplayScreen")) _hw.useDisplayScreen();
-}
+pub const useSharedScreen = _hw.shared_screen.use;
 /// Hands the panel back from the device's shared screen at process exit; no-op without one.
-pub fn closeDisplayScreen() void {
-    if (comptime @hasDecl(_hw, "closeDisplayScreen")) _hw.closeDisplayScreen();
-}
+pub const closeDisplayScreen = _hw.shared_screen.close;
 
 /// Runs in the power daemon: when `owner` holds the panel through a shared screen, waits for it to
 /// play the power-off animation there and release the panel. Null on devices without a shared screen.
@@ -105,11 +93,14 @@ pub const AudioSink = _outputs.AudioSink;
 /// Selects the display-memory allocator for artwork.
 pub const DisplayMemory = _outputs.DisplayMemory;
 
-/// Names the output members a device must provide; `requireAll` checks them in full.
-pub const output_contract = @import("output_contract.zig");
+/// Names everything a device must provide; the launcher checks its outputs in full with `requireAll`.
+pub const contract = @import("contract.zig");
 comptime {
-    output_contract.require("FramePresenter", FramePresenter, &output_contract.frame_presenter);
-    output_contract.require("AudioSink", AudioSink, &output_contract.audio_sink);
+    contract.require("hardware", _hw, &contract.hardware);
+    contract.require("sticks", _hw.sticks, &contract.sticks);
+    contract.require("shared_screen", _hw.shared_screen, &contract.shared_screen);
+    contract.require("FramePresenter", FramePresenter, &contract.frame_presenter);
+    contract.require("AudioSink", AudioSink, &contract.audio_sink);
 }
 
 const _paths = @import("paths.zig");

@@ -100,6 +100,17 @@ pub const Presenter = struct {
         _ = self;
     }
 
+    /// Reports false: nothing here can be lost to a sleep.
+    pub fn needsWakeRecovery(self: *Presenter) bool {
+        _ = self;
+        return false;
+    }
+
+    /// Does nothing: a sleep leaves no state to clear.
+    pub fn clearForWake(self: *Presenter) void {
+        _ = self;
+    }
+
     /// Does nothing because the stub owns no resources.
     pub fn deinit(self: *Presenter) void {
         _ = self;
@@ -121,6 +132,8 @@ pub const FramePresenter = struct {
     pub const Status = presenter_types.Status;
     /// Reports whether presented frames land in framebuffer pages.
     pub const composes_pages = true;
+    /// Reports that a framebuffer without spare pages is not presented to.
+    pub const presents_single_page = false;
     /// Describes the framebuffer the presenter would write pages into.
     pub const DisplayLayout = presenter_types.DisplayLayout;
 

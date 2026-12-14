@@ -41,10 +41,6 @@ test "brick config pins the spec values" {
     try std.testing.expectEqualStrings("aarch64-gnu-glibc217", brick.profile_id);
 }
 
-test "brick cpu clock never maps registers" {
-    try std.testing.expectError(error.OpenFailed, brick.cpu_clock.mapRegisters());
-}
-
 test "every device exposes input start" {
     inline for (.{ brick, @import("flip.zig") }) |dev| {
         try std.testing.expect(@hasDecl(dev, "input"));

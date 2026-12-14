@@ -161,7 +161,7 @@ pub const Presenter = struct {
     pub fn start(self: *Presenter) void {
         if (self.screen != null) return;
         // display-owner-exception: XU presenter opens its own display-owner mapping through Display.open
-        var opened = (if (self.injected) |fb| XuDisplay.openFb(fb, null) else if (xu.displayScreen()) |shared| XuDisplay.openFb(shared, xu.displayRotator()) else XuDisplay.open(xu.config.fb_device, xu.displayRotator())) catch {
+        var opened = (if (self.injected) |fb| XuDisplay.openFb(fb, null) else if (xu.shared_screen.current()) |shared| XuDisplay.openFb(shared, xu.displayRotator()) else XuDisplay.open(xu.config.fb_device, xu.displayRotator())) catch {
             log.warn("xu presenter: framebuffer unavailable; using software presentation");
             return;
         };
@@ -322,6 +322,17 @@ pub const Presenter = struct {
     /// Starts again after `stop`.
     pub fn @"resume"(self: *Presenter) void {
         self.start();
+    }
+
+    /// Reports false: nothing here can be lost to a sleep.
+    pub fn needsWakeRecovery(self: *Presenter) bool {
+        _ = self;
+        return false;
+    }
+
+    /// Does nothing: a sleep leaves no state to clear.
+    pub fn clearForWake(self: *Presenter) void {
+        _ = self;
     }
 
     /// Releases every presenter resource.

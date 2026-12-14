@@ -84,6 +84,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     const backend_imports = [_]std.Build.Module.Import{
         .{ .name = "device", .module = test_dev_mod },
         .{ .name = "level_store", .module = hostModule(b, optimize, .{ .root = "src/devices/common/level_store.zig", .debug = true }) },
+        .{ .name = "no_lights", .module = hostModule(b, optimize, .{ .root = "src/devices/common/no_lights.zig", .debug = true }) },
         .{ .name = "alsa_ctl", .module = hostModule(b, optimize, .{ .root = "src/devices/alsa/ctl.zig", .debug = true }) },
     };
     _ = addTest(b, test_step, optimize, .{ .root = "src/devices/brick_test.zig", .debug = true, .imports = &.{.{ .name = "log", .module = test_log_mod }} });
@@ -281,6 +282,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     host_atlas_mod.addImport("z2d", host_z2d_mod);
 
     const host_fb_mod = hostModule(b, optimize, .{ .root = "src/platform/fb.zig" });
+    _ = addTest(b, test_step, optimize, .{ .root = "src/devices/contract_test.zig", .debug = true, .imports = &.{.{ .name = "fb", .module = host_fb_mod }}, .step = .{ "run-device_contract_tests", "Run the device contract and shared no-op tests" } });
     _ = addTest(b, test_step, optimize, .{ .root = "src/devices/display_test.zig", .debug = true, .imports = &.{.{ .name = "fb", .module = host_fb_mod }}, .step = .{ "run-display_tests", "Run the framebuffer display owner tests" } });
     _ = addTest(b, test_step, optimize, .{ .root = "src/devices/flip_display_rotator_test.zig", .debug = true, .imports = &.{.{ .name = "fb", .module = host_fb_mod }}, .step = .{ "run-flip_display_rotator_tests", "Run the Flip MI GFX display rotator tests" } });
     _ = addTest(b, test_step, optimize, .{ .root = "src/devices/xu_mini_m_drm_screen_test.zig", .debug = true, .imports = &.{.{ .name = "fb", .module = host_fb_mod }}, .step = .{ "run-xu_mini_m_drm_screen_tests", "Run the XU Mini M DRM screen tests" } });

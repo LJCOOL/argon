@@ -30,6 +30,8 @@ pub const Status = presenter_types.Status;
 pub const DisplayLayout = presenter_types.DisplayLayout;
 /// Reports that presented frames reach the screen on layers, not in framebuffer pages.
 pub const composes_pages = false;
+/// Reports that the runner never presents synchronously onto one framebuffer page.
+pub const presents_single_page = false;
 
 /// The presenter state over one set of display-engine calls.
 pub fn Core(comptime Ops: type) type {

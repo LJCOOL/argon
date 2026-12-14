@@ -3,7 +3,7 @@
 const std = @import("std");
 const disp = @import("brick_disp");
 const fb = @import("fb");
-const output_contract = @import("output_contract.zig");
+const contract = @import("contract.zig");
 const fr = @import("frame_request.zig");
 const presenter = @import("brick/brick_frame_presenter.zig");
 const de_session = @import("brick/de_session.zig");
@@ -184,7 +184,7 @@ fn planFor(request: fr.FrameRequest) layer_plan.Plan {
 }
 
 test "Brick presenter satisfies the frame presenter contract" {
-    comptime output_contract.require("FramePresenter", presenter, &output_contract.frame_presenter);
+    comptime contract.require("FramePresenter", presenter, &contract.frame_presenter);
     try std.testing.expect(!presenter.composes_pages);
 }
 

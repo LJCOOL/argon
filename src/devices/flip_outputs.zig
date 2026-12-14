@@ -32,6 +32,8 @@ pub const FramePresenter = struct {
     pub const DisplayLayout = flip.DisplayLayout;
     /// Reports whether presented frames land in framebuffer pages.
     pub const composes_pages = true;
+    /// Reports that a framebuffer without spare pages is not presented to.
+    pub const presents_single_page = false;
 
     // Lifecycle.
 

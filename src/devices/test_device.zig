@@ -53,9 +53,9 @@ pub const AudioSink = outputs.AudioSink;
 /// Resolves the display-memory allocator for artwork.
 pub const DisplayMemory = outputs.DisplayMemory;
 
-const output_contract = @import("output_contract.zig");
+const contract = @import("contract.zig");
 comptime {
-    output_contract.requireAll(Presenter, PresenterLease, PresenterSubmitInfo, PresenterCompletion, FramePresenter, AudioSink, DisplayMemory);
+    contract.requireAll(Presenter, PresenterLease, PresenterSubmitInfo, PresenterCompletion, FramePresenter, AudioSink, DisplayMemory);
 }
 
 /// Re-exports both sticks' direction codes.

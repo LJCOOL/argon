@@ -75,8 +75,8 @@ pub const axp_test_path = "";
 /// Names the device for diagnostics.
 pub const device_display_name: []const u8 = identity.display_name;
 
-/// Exposes cpufreq clock limits; the PLL overclock path is unsupported.
-pub const cpu_clock = @import("xu_mini_m_cpu_clock.zig");
+/// Exposes inert clock controls; the RK3326 has no SigmaStar PLL.
+pub const cpu_clock = @import("common/no_overclock.zig");
 
 /// Does nothing: the backend routes the codec output (see `audio.writeMuteGpio`).
 pub fn enableSpeakerAmp() void {}
@@ -104,11 +104,8 @@ pub const ui_scale_setting_key = paths.uiScaleKey(identity.storage_tag);
 /// Re-exports the held-key query.
 pub const isKeyHeld = @import("linux_input/held_key.zig").isKeyHeld;
 
-const stick_reader = @import("linux_input/stick_reader.zig").StickReader(evdev.SystemOps, input.xu_layout.layout);
-/// Reads both sticks' current positions from the gamepad, which stays open until `closeSticks`.
-pub const readSticks = stick_reader.read;
-/// Closes the gamepad `readSticks` opened.
-pub const closeSticks = stick_reader.close;
+/// Reads the analog sticks from the gamepad, which stays open until `close`.
+pub const sticks = @import("linux_input/stick_reader.zig").StickReader(evdev.SystemOps, input.xu_layout.layout);
 
 /// Merges the XU Mini M input devices into one device at `config.input_device`.
 pub const input = struct {
@@ -140,25 +137,36 @@ var screen: drm_screen.DrmScreen = undefined;
 /// Set by the launcher only; the power daemon and updater processes keep drawing to fbdev.
 pub var screen_wanted = false;
 
-/// Lets this process take the panel over with the DRM screen on its next display open.
-pub fn useDisplayScreen() void {
-    screen_wanted = true;
-}
-
-/// Returns the three-page DRM screen every display in this process shares, opening it on the first
-/// call; null when DRM is unavailable, in which case displays use fbdev as before.
-pub fn displayScreen() ?@import("display/display.zig").Fb {
-    switch (screen_state) {
-        .active => return screen.fb(),
-        .unavailable => return null,
-        .untried => if (!screen_wanted) return null,
+/// Owns the panel through DRM for the whole launcher process.
+pub const shared_screen = struct {
+    /// Lets this process take the panel over with the DRM screen on its next display open.
+    pub fn use() void {
+        screen_wanted = true;
     }
-    screen_state = .unavailable;
-    if (comptime @import("builtin").os.tag != .linux) return null;
-    screen = drm_screen.DrmScreen.open(drm_screen.DrmScreen.systemOps()) catch return null;
-    screen_state = .active;
-    return screen.fb();
-}
+
+    /// Returns the three-page DRM screen every display in this process shares, opening it on the first
+    /// call; null when DRM is unavailable, in which case displays use fbdev as before.
+    pub fn current() ?@import("display/display.zig").Fb {
+        switch (screen_state) {
+            .active => return screen.fb(),
+            .unavailable => return null,
+            .untried => if (!screen_wanted) return null,
+        }
+        screen_state = .unavailable;
+        if (comptime @import("builtin").os.tag != .linux) return null;
+        screen = drm_screen.DrmScreen.open(drm_screen.DrmScreen.systemOps()) catch return null;
+        screen_state = .active;
+        return screen.fb();
+    }
+
+    /// Blanks the fbdev page and hands scanout back to it, then frees the DRM screen; no-op when inactive.
+    pub fn close() void {
+        if (screen_state != .active) return;
+        clearFbdev();
+        screen.close();
+        screen_state = .unavailable;
+    }
+};
 
 /// Runs in the power daemon: when `owner` holds the panel through DRM, waits for it to play the
 /// power-off animation and release the panel.
@@ -178,14 +186,6 @@ fn signalOwner(context: *anyopaque) bool {
 fn sleepMs(_: *anyopaque, ms: u32) void {
     const req: linux.timespec = .{ .sec = 0, .nsec = @intCast(ms * 1_000_000) };
     _ = linux.nanosleep(&req, null);
-}
-
-/// Blanks the fbdev page and hands scanout back to it, then frees the DRM screen; no-op when inactive.
-pub fn closeDisplayScreen() void {
-    if (screen_state != .active) return;
-    clearFbdev();
-    screen.close();
-    screen_state = .unavailable;
 }
 
 /// Clears fbdev's page to black so no stale frame shows when scanout returns to it.

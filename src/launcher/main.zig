@@ -48,7 +48,7 @@ pub const debug = struct {
 };
 
 comptime {
-    device.output_contract.requireAll(
+    device.contract.requireAll(
         device.Presenter,
         device.PresenterLease,
         device.PresenterSubmitInfo,

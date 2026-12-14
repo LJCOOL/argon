@@ -1,13 +1,29 @@
-//! Names the display, audio, and display-memory members every device output provides, plus presenter field shapes.
+//! Names everything a device must provide. A device without a feature names the no-op from `common/`.
+
+/// Lists the members every device file must declare.
+pub const hardware = [_][]const u8{
+    "config",               "id",                   "profile_id",              "device_display_name",
+    "cpu_clock",            "input",                "sticks",                  "shared_screen",
+    "enableSpeakerAmp",     "readHeadphonePlugged", "isKeyHeld",               "displayRotator",
+    "hall_sensor_sysfs",    "alsa_card_dir",        "axp_test_path",           "battery_capacity_path",
+    "battery_status_path",  "suspend_state_path",   "brightness_persist_path", "volume_persist_path",
+    "ui_scale_setting_key",
+};
+
+/// Lists the members a device's `sticks` must declare.
+pub const sticks = [_][]const u8{ "read", "close" };
+
+/// Lists the members a device's `shared_screen` must declare.
+pub const shared_screen = [_][]const u8{ "current", "use", "close" };
 
 /// Lists the members every `FramePresenter` must declare.
 pub const frame_presenter = [_][]const u8{
-    "FrameRequest",       "Layer",          "Frame",            "Status",             "DisplayLayout",
-    "init",               "deinit",         "isInitialized",    "displayReady",       "setIo",
-    "osdLayerDimensions", "layerBytes",     "layerStrideBytes", "stagingStrideBytes", "stagingPixels",
-    "stageFullFrame",     "acquireStaging", "releaseStaging",   "beginFrame",         "cancelFrame",
-    "submission",         "present",        "recoverFrame",     "composes_pages",     "stagingHolds",
-    "markStaging",        "layerHolds",     "markLayer",
+    "FrameRequest",       "Layer",          "Frame",            "Status",               "DisplayLayout",
+    "init",               "deinit",         "isInitialized",    "displayReady",         "setIo",
+    "osdLayerDimensions", "layerBytes",     "layerStrideBytes", "stagingStrideBytes",   "stagingPixels",
+    "stageFullFrame",     "acquireStaging", "releaseStaging",   "beginFrame",           "cancelFrame",
+    "submission",         "present",        "recoverFrame",     "composes_pages",       "stagingHolds",
+    "markStaging",        "layerHolds",     "markLayer",        "presents_single_page",
 };
 
 /// Lists the members every `AudioSink` must declare.
@@ -17,9 +33,9 @@ pub const audio_sink = [_][]const u8{
 
 /// Lists the members every launcher `Presenter` must declare.
 pub const launcher_presenter = [_][]const u8{
-    "init",   "start",         "enabled",          "acquire",      "cancel",
-    "submit", "submitLayered", "drainCompletions", "takeCounters", "waitForIdle",
-    "stop",   "resume",        "deinit",
+    "init",   "start",         "enabled",          "acquire",           "cancel",
+    "submit", "submitLayered", "drainCompletions", "takeCounters",      "waitForIdle",
+    "stop",   "resume",        "deinit",           "needsWakeRecovery", "clearForWake",
 };
 
 /// Lists the members every `DisplayMemory` must declare.
@@ -76,14 +92,22 @@ pub fn requireAll(
     requireFields("PresenterCompletion", PresenterCompletion, &presenter_completion_fields);
 }
 
-/// Fails compilation with every missing member of `Backend` named in one message.
-pub fn require(comptime what: []const u8, comptime Backend: type, comptime members: []const []const u8) void {
+/// Returns the names `T` does not declare, each after a space; empty when it declares them all.
+pub fn missingMembers(comptime T: type, comptime names: []const []const u8) []const u8 {
     comptime {
         @setEvalBranchQuota(10_000);
         var missing: []const u8 = "";
-        for (members) |name| {
-            if (!@hasDecl(Backend, name)) missing = missing ++ " " ++ name;
+        for (names) |name| {
+            if (!@hasDecl(T, name)) missing = missing ++ " " ++ name;
         }
+        return missing;
+    }
+}
+
+/// Fails compilation with every missing member of `T` named in one message.
+pub fn require(comptime what: []const u8, comptime T: type, comptime members: []const []const u8) void {
+    comptime {
+        const missing = missingMembers(T, members);
         if (missing.len != 0) @compileError("device " ++ what ++ " is missing members:" ++ missing);
     }
 }

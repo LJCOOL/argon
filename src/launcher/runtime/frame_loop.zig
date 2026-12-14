@@ -673,7 +673,6 @@ pub const FrameLoop = struct {
     /// the launcher is stopped; restart the presenter so the launcher leaves the CPU path.
     fn recoverPresenterAfterWake(self: *FrameLoop) void {
         const presenter = self.deps.presenter orelse return;
-        if (!@hasDecl(device.Presenter, "needsWakeRecovery")) return;
         if (!presenter.needsWakeRecovery()) return;
         presenter.waitForIdle();
         self.drainPresenterCompletions();

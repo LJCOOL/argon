@@ -1073,6 +1073,17 @@ pub const Presenter = struct {
         self.lifecycle_mutex.unlock(self.io);
     }
 
+    /// Reports false: the Flip never sleeps, so nothing here needs recovering.
+    pub fn needsWakeRecovery(self: *Presenter) bool {
+        _ = self;
+        return false;
+    }
+
+    /// Does nothing: the Flip never sleeps.
+    pub fn clearForWake(self: *Presenter) void {
+        _ = self;
+    }
+
     /// Attempts setup once after a stop; preserves software fallback on startup failure and excludes runtime failures.
     pub fn @"resume"(self: *Presenter) void {
         self.start();

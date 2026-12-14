@@ -130,6 +130,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     }, .imports = &.{
         .{ .name = "device", .module = device_mod },
         .{ .name = "level_store", .module = appModule(b, target, optimize, .{ .root = "src/devices/common/level_store.zig" }) },
+        .{ .name = "no_lights", .module = appModule(b, target, optimize, .{ .root = "src/devices/common/no_lights.zig" }) },
         .{ .name = "alsa_ctl", .module = appModule(b, target, optimize, .{ .root = "src/devices/alsa/ctl.zig" }) },
     } });
     // One module for disp.zig, shared by the backend and the Brick presenter.

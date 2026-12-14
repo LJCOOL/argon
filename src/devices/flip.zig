@@ -205,3 +205,8 @@ fn fbPhysicalBase() ?u64 {
     if (fixed.smem_start == 0) return null;
     return fixed.smem_start;
 }
+
+/// Has no analog sticks.
+pub const sticks = @import("common/no_sticks.zig");
+/// Has no shared screen: every display maps fbdev.
+pub const shared_screen = @import("common/no_shared_screen.zig");

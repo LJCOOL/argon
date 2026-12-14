@@ -64,7 +64,7 @@ pub const axp_test_path = "";
 pub const device_display_name: []const u8 = identity.display_name;
 
 /// Exposes inert clock controls; the Brick has no SigmaStar PLL.
-pub const cpu_clock = @import("brick_cpu_clock.zig");
+pub const cpu_clock = @import("common/no_overclock.zig");
 
 /// Does nothing: the Brick speaker needs no amplifier enable.
 pub fn enableSpeakerAmp() void {}
@@ -106,3 +106,8 @@ pub const input = struct {
 pub fn displayRotator() ?@import("display/display.zig").Rotator {
     return null;
 }
+
+/// Has no analog sticks.
+pub const sticks = @import("common/no_sticks.zig");
+/// Has no shared screen: every display maps fbdev.
+pub const shared_screen = @import("common/no_shared_screen.zig");
