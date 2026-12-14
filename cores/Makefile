@@ -41,6 +41,7 @@ gpsp_MK := Makefile
 gpsp_CFLAGS :=
 gpsp_ARGS := arch=arm CPU_ARCH=arm HAVE_DYNAREC=1
 gpsp_ARGS_aarch64-gnu-glibc217 := CPU_ARCH=arm64 HAVE_DYNAREC=1
+gpsp_ARGS_aarch64-a35-gnu-glibc217 := CPU_ARCH=arm64 HAVE_DYNAREC=1
 gpsp_CC := $(CC_WRAPPER)
 gpsp_CXX := $(CC_WRAPPER)
 
@@ -60,6 +61,7 @@ picodrive_DIR := picodrive
 picodrive_MK := Makefile.libretro
 picodrive_CFLAGS := $(SIMD) $(CPU) $(TUNED)
 picodrive_ARGS_aarch64-gnu-glibc217 := ARCH=aarch64 use_cyclone=0 use_fame=1 use_drz80=0 use_cz80=1 asm_render=0 asm_memory=0 asm_ym2612=0 asm_misc=0 asm_cdmemory=0 asm_32xdraw=0 asm_32xmemory=0 asm_mix=0 use_svpdrc=0
+picodrive_ARGS_aarch64-a35-gnu-glibc217 := ARCH=aarch64 use_cyclone=0 use_fame=1 use_drz80=0 use_cz80=1 asm_render=0 asm_memory=0 asm_ym2612=0 asm_misc=0 asm_cdmemory=0 asm_32xdraw=0 asm_32xmemory=0 asm_mix=0 use_svpdrc=0
 picodrive_ARGS := ARCH=arm use_cyclone=0 use_fame=1 use_drz80=0 use_cz80=1 asm_render=0 asm_memory=0 asm_ym2612=0 asm_misc=0 asm_cdmemory=0 asm_32xdraw=0 asm_32xmemory=0 asm_mix=0 use_svpdrc=0
 picodrive_CC := $(CC_WRAPPER)
 picodrive_CXX := $(CC_WRAPPER)
@@ -68,6 +70,7 @@ pcsx_rearmed_DIR := pcsx_rearmed
 pcsx_rearmed_MK := Makefile.libretro
 pcsx_rearmed_CFLAGS := $(SIMD) $(CPU) -ffast-math -fsingle-precision-constant -fomit-frame-pointer
 pcsx_rearmed_ARGS_aarch64-gnu-glibc217 := DYNAREC=ari64 BUILTIN_GPU=neon HAVE_NEON_ASM=0 HAVE_CHD=1 HAVE_PHYSICAL_CDROM=0 USE_ASYNC_CDROM=0 USE_LIBRETRO_VFS=1 HAVE_NEON=1 CPU_ARCH=arm64 ARCH=arm64 OPTIMIZE="-Ofast -DNDEBUG=1"
+pcsx_rearmed_ARGS_aarch64-a35-gnu-glibc217 := DYNAREC=ari64 BUILTIN_GPU=neon HAVE_NEON_ASM=0 HAVE_CHD=1 HAVE_PHYSICAL_CDROM=0 USE_ASYNC_CDROM=0 USE_LIBRETRO_VFS=1 HAVE_NEON=1 CPU_ARCH=arm64 ARCH=arm64 OPTIMIZE="-Ofast -DNDEBUG=1"
 pcsx_rearmed_ARGS := DYNAREC=ari64 BUILTIN_GPU=neon HAVE_NEON_ASM=1 HAVE_CHD=1 HAVE_PHYSICAL_CDROM=0 USE_ASYNC_CDROM=0 USE_LIBRETRO_VFS=1 HAVE_NEON=1 CPU_ARCH=arm ARCH=arm OPTIMIZE="-Ofast -DNDEBUG=1"
 pcsx_rearmed_CC := $(CC_WRAPPER)
 pcsx_rearmed_CXX := $(CC_WRAPPER)
