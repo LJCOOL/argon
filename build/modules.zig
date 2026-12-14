@@ -111,6 +111,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     });
     exe.root_module.addIncludePath(b.path("vendor/stb"));
 
+    const presenter_types_mod = appModule(b, target, optimize, .{ .root = "src/devices/presenter_types.zig", .imports = &.{.{ .name = "z2d", .module = z2d_mod }} });
     const device_mod = appModule(b, target, optimize, .{ .root = "src/devices/device.zig" });
     device_mod.addImport("build_options", build_options.createModule());
     device_mod.addImport("release_paths", appModule(b, target, optimize, .{ .root = "src/shared/release_paths.zig", .libc = true }));
@@ -403,6 +404,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     // A device without its own outputs selects the inert host outputs, which draw through these.
     device_mod.addImport("fb", fb_mod);
     device_mod.addImport("z2d", z2d_mod);
+    device_mod.addImport("presenter_types", presenter_types_mod);
     device_mod.addImport("art_frame_plan", art_frame_plan_mod);
 
     const power_mod = appModule(b, target, optimize, .{
@@ -424,6 +426,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
             .{ .name = "flip_gfx_backend", .module = flip_gfx_backend_mod },
             .{ .name = "art_frame_plan", .module = art_frame_plan_mod },
             .{ .name = "z2d", .module = z2d_mod },
+            .{ .name = "presenter_types", .module = presenter_types_mod },
         },
     });
     device_mod.addImport("flip_gfx_presenter", flip_gfx_presenter_mod);
@@ -470,6 +473,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
         },
     });
     flip_gfx_mod.addImport("log", log_mod);
+    flip_gfx_mod.addImport("presenter_types", presenter_types_mod);
     device_mod.addImport("flip_gfx", flip_gfx_mod);
     const audio_periods_mod = appModule(b, target, optimize, .{ .root = "src/runner/audio/audio_periods.zig" });
     const flip_ao_mod = appModule(b, target, optimize, .{ .root = "src/devices/flip/flip_ao.zig", .libc = true });

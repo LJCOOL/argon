@@ -6,6 +6,7 @@
 //! for the session, and the launcher's software path takes over.
 
 const std = @import("std");
+const presenter_types = @import("presenter_types");
 const builtin = @import("builtin");
 const linux = std.os.linux;
 const z2d = @import("z2d");
@@ -39,62 +40,16 @@ pub const GpuParams = struct {
 };
 
 /// Carries the frame timestamps and screen identity associated with a lease.
-pub const SubmitInfo = struct {
-    /// Gives the start time of the rendered frame.
-    frame_start_ns: i64,
-    /// Gives the time spent waiting for a writable presenter slot.
-    acquire_wait_ns: u64,
-    /// Gives the time at which CPU rendering finished.
-    render_done_ns: i64,
-    /// Identifies the screen that produced the frame, when known.
-    screen_kind: ?[]const u8,
-};
+pub const SubmitInfo = presenter_types.SubmitInfo;
 
 /// Gives the writable z2d surfaces and display-memory ids for one frame.
-pub const Lease = struct {
-    /// Identifies the owned slot.
-    slot: u1,
-    /// Points to the full-screen z2d surface for the slot.
-    surface: *z2d.Surface,
-    /// Points to the surface pixels as 32-bit words.
-    pixels: []u32,
-    /// Gives the display-memory id of the surface.
-    source_padd: u64,
-    /// Points to the transparent foreground surface for the slot.
-    foreground_surface: *z2d.Surface,
-    /// Points to the foreground pixels as 32-bit words.
-    foreground_pixels: []u32,
-    /// Gives the display-memory id of the foreground.
-    foreground_padd: u64,
-};
+pub const Lease = presenter_types.Lease;
 
 /// Records worker and hardware completion timestamps for one submitted frame.
-pub const Completion = struct {
-    /// Gives the start time of the rendered frame.
-    frame_start_ns: i64,
-    /// Identifies the screen that produced the frame, when known.
-    screen_kind: ?[]const u8,
-    /// Gives the time spent waiting for a writable presenter slot.
-    acquire_wait_ns: u64,
-    /// Gives CPU render duration.
-    render_ns: u64,
-    /// Gives the time spent issuing GL calls.
-    hardware_submit_ns: u64,
-    /// Gives the GPU fence wait.
-    fence_ns: u64,
-    /// Gives the layer set and vblank wait.
-    pan_ns: u64,
-    /// Gives the timestamp after the frame reached the screen.
-    frame_end_ns: i64,
-};
+pub const Completion = presenter_types.Completion;
 
 /// Reports bounded presenter jobs that were coalesced or failed.
-pub const Counters = struct {
-    /// Counts pending jobs replaced by newer frames.
-    coalesced: u32 = 0,
-    /// Counts runtime hardware failures.
-    failed: u32 = 0,
-};
+pub const Counters = presenter_types.Counters;
 
 const PresenterCounters = Counters;
 

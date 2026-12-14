@@ -3,6 +3,7 @@
 //! Every call is synchronous and belongs to the launcher's render thread.
 
 const std = @import("std");
+const presenter_types = @import("presenter_types");
 const builtin = @import("builtin");
 const linux = std.os.linux;
 const fb_mod = @import("fb");
@@ -19,62 +20,16 @@ const PIXELS: usize = @as(usize, WIDTH) * HEIGHT;
 const COMPLETION_CAPACITY: usize = 4;
 
 /// Carries the frame timestamps and screen identity associated with a lease.
-pub const SubmitInfo = struct {
-    /// Gives the start time of the rendered frame.
-    frame_start_ns: i64,
-    /// Gives the time spent waiting for a writable presenter slot.
-    acquire_wait_ns: u64,
-    /// Gives the time at which CPU rendering finished.
-    render_done_ns: i64,
-    /// Identifies the screen that produced the frame, when known.
-    screen_kind: ?[]const u8,
-};
+pub const SubmitInfo = presenter_types.SubmitInfo;
 
 /// Gives the writable heap surfaces for one frame.
-pub const Lease = struct {
-    /// Identifies the slot; the CPU presenter has one.
-    slot: u1,
-    /// Points to the primary z2d surface.
-    surface: *z2d.Surface,
-    /// Points to the primary pixels as 32-bit words.
-    pixels: []u32,
-    /// Is zero: heap surfaces have no physical address.
-    source_padd: u64,
-    /// Points to the transparent, premultiplied foreground surface.
-    foreground_surface: *z2d.Surface,
-    /// Points to the foreground pixels as 32-bit words.
-    foreground_pixels: []u32,
-    /// Is zero: heap surfaces have no physical address.
-    foreground_padd: u64,
-};
+pub const Lease = presenter_types.Lease;
 
 /// Records timestamps for one presented frame.
-pub const Completion = struct {
-    /// Gives the start time of the rendered frame.
-    frame_start_ns: i64,
-    /// Identifies the screen that produced the frame, when known.
-    screen_kind: ?[]const u8,
-    /// Gives the time spent waiting for a writable presenter slot.
-    acquire_wait_ns: u64,
-    /// Gives CPU render duration.
-    render_ns: u64,
-    /// Gives composition and rotated copy duration.
-    hardware_submit_ns: u64,
-    /// Is zero: the CPU path has no fence.
-    fence_ns: u64,
-    /// Gives framebuffer page-pan duration.
-    pan_ns: u64,
-    /// Gives the timestamp after the frame reached the framebuffer.
-    frame_end_ns: i64,
-};
+pub const Completion = presenter_types.Completion;
 
 /// Reports frames that were coalesced or failed.
-pub const Counters = struct {
-    /// Counts pending frames replaced by newer ones; always zero on the synchronous CPU path.
-    coalesced: u32 = 0,
-    /// Counts submissions that could not be presented.
-    failed: u32 = 0,
-};
+pub const Counters = presenter_types.Counters;
 
 const PresenterCounters = Counters;
 

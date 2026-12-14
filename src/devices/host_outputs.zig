@@ -1,70 +1,25 @@
 //! Supplies inert display and audio output stubs for the host test device.
 
 const std = @import("std");
+const presenter_types = @import("presenter_types");
 const fb_mod = @import("fb");
 const z2d = @import("z2d");
 const art_frame_plan = @import("art_frame_plan");
 const frame_request = @import("frame_request.zig");
 
 /// Carries the frame timestamps and screen identity associated with a lease.
-pub const PresenterSubmitInfo = struct {
-    /// Gives the start time of the rendered frame.
-    frame_start_ns: i64,
-    /// Gives the time spent waiting for a writable presenter slot.
-    acquire_wait_ns: u64,
-    /// Gives the time at which CPU rendering finished.
-    render_done_ns: i64,
-    /// Identifies the screen that produced the frame, when known.
-    screen_kind: ?[]const u8,
-};
+pub const PresenterSubmitInfo = presenter_types.SubmitInfo;
 
 /// Gives the writable surfaces for one frame; the host stub never issues one.
-pub const PresenterLease = struct {
-    /// Identifies the reserved slot.
-    slot: u1,
-    /// Points to the primary surface.
-    surface: *z2d.Surface,
-    /// Points to the primary surface pixels as 32-bit words.
-    pixels: []u32,
-    /// Gives the physical address of the primary surface.
-    source_padd: u64,
-    /// Points to the transparent foreground surface.
-    foreground_surface: *z2d.Surface,
-    /// Points to the foreground pixels as 32-bit words.
-    foreground_pixels: []u32,
-    /// Gives the physical address of the foreground surface.
-    foreground_padd: u64,
-};
+pub const PresenterLease = presenter_types.Lease;
 
 /// Records timestamps for one completed frame; the host stub never reports one.
-pub const PresenterCompletion = struct {
-    /// Gives the start time of the rendered frame.
-    frame_start_ns: i64,
-    /// Identifies the screen that produced the frame, when known.
-    screen_kind: ?[]const u8,
-    /// Gives the time spent waiting for a writable presenter slot.
-    acquire_wait_ns: u64,
-    /// Gives CPU render duration.
-    render_ns: u64,
-    /// Gives hardware submission duration.
-    hardware_submit_ns: u64,
-    /// Gives hardware fence wait duration.
-    fence_ns: u64,
-    /// Gives framebuffer page-pan duration.
-    pan_ns: u64,
-    /// Gives the timestamp after the page pan completed.
-    frame_end_ns: i64,
-};
+pub const PresenterCompletion = presenter_types.Completion;
 
 /// Launcher presenter stub that never leases a slot and never accepts a frame.
 pub const Presenter = struct {
     /// Reports bounded jobs that were coalesced or failed.
-    pub const Counters = struct {
-        /// Counts pending jobs replaced by newer frames.
-        coalesced: u32 = 0,
-        /// Counts runtime failures.
-        failed: u32 = 0,
-    };
+    pub const Counters = presenter_types.Counters;
 
     /// Creates an inactive presenter and ignores every argument.
     pub fn init(
@@ -156,33 +111,18 @@ pub const FramePresenter = struct {
     /// Describes one frame for the presenter.
     pub const FrameRequest = frame_request.FrameRequest;
     /// Names a retained composition layer: overlay, osd, or badge.
-    pub const Layer = enum { overlay, osd, badge };
+    pub const Layer = presenter_types.Layer;
     /// Placeholder frame handle; the stub never creates one.
     pub const Frame = struct {
         /// Names the display page the frame targets.
         page: u32 = 0,
     };
     /// Reports how a presentation attempt ended.
-    pub const Status = enum { presented, unavailable, failed };
+    pub const Status = presenter_types.Status;
     /// Reports whether presented frames land in framebuffer pages.
     pub const composes_pages = true;
     /// Describes the framebuffer the presenter would write pages into.
-    pub const DisplayLayout = struct {
-        /// Gives the open framebuffer descriptor.
-        fd: i32,
-        /// Counts display pages available for page flipping.
-        page_count: u32,
-        /// Gives the framebuffer row stride in bytes.
-        line_length_bytes: u32,
-        /// Gives the visible row count of one page.
-        rows: u32,
-        /// Gives the total row count across all pages.
-        virtual_rows: u32,
-        /// Reports whether the framebuffer is memory-mapped.
-        mapped: bool,
-        /// Reports whether pages are flipped by an asynchronous worker.
-        buffered: bool,
-    };
+    pub const DisplayLayout = presenter_types.DisplayLayout;
 
     /// Returns false because the stub cannot compose frames.
     pub fn init(layout: DisplayLayout) bool {

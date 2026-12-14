@@ -4,6 +4,7 @@
 //! untouched until a vblank has passed.
 
 const std = @import("std");
+const presenter_types = @import("presenter_types");
 const shared_log = @import("log");
 const disp = @import("brick_disp");
 const frame_request = @import("../frame_request.zig");
@@ -20,28 +21,13 @@ const screen_height = de_session.screen_height;
 /// Describes one frame for the presenter.
 pub const FrameRequest = frame_request.FrameRequest;
 /// Names a retained composition layer: overlay, osd, or badge.
-pub const Layer = enum { overlay, osd, badge };
+pub const Layer = presenter_types.Layer;
 /// Holds one prepared frame: its slot, target page and layer plan.
 pub const Frame = struct { slot: Slot, page: u32, plan: layer_plan.Plan };
 /// Reports how a presentation attempt ended.
-pub const Status = enum { presented, unavailable, failed };
+pub const Status = presenter_types.Status;
 /// Describes the framebuffer the runner set up.
-pub const DisplayLayout = struct {
-    /// Gives the open framebuffer descriptor.
-    fd: i32,
-    /// Counts display pages available for page flipping.
-    page_count: u32,
-    /// Gives the framebuffer row stride in bytes.
-    line_length_bytes: u32,
-    /// Gives the visible row count of one page.
-    rows: u32,
-    /// Gives the total row count across all pages.
-    virtual_rows: u32,
-    /// Reports whether the framebuffer is memory-mapped.
-    mapped: bool,
-    /// Reports whether pages are flipped by an asynchronous worker.
-    buffered: bool,
-};
+pub const DisplayLayout = presenter_types.DisplayLayout;
 /// Reports that presented frames reach the screen on layers, not in framebuffer pages.
 pub const composes_pages = false;
 

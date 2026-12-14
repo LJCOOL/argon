@@ -1,6 +1,7 @@
 //! Provides runner limits and synchronization around the shared MI_GFX backend.
 
 const std = @import("std");
+const presenter_types = @import("presenter_types");
 const display_effect = @import("display_effect");
 const flip_gfx_backend = @import("flip_gfx_backend");
 const device = @import("device");
@@ -36,7 +37,7 @@ const BADGE_LAYER_MAX_BYTES: u32 = BADGE_LAYER_STRIDE_BYTES * 32;
 const OVERLAY_LAYER_MAX_BYTES: u32 = SCREEN_HEIGHT * SCREEN_STRIDE_BYTES;
 
 /// Identifies a retained composition layer.
-pub const Layer = enum { overlay, osd, badge };
+pub const Layer = presenter_types.Layer;
 /// Identifies the source storage used by a plan operation.
 pub const SourceKind = enum { staging, overlay, osd, badge, clear, lcd };
 /// Identifies a hardware plan pixel format.

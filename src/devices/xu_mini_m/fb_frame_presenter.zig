@@ -6,6 +6,7 @@
 //! through the RGA with a CPU fallback. Dual-screen frames return null so the runner composes them.
 
 const std = @import("std");
+const presenter_types = @import("presenter_types");
 const log = @import("log");
 const request_types = @import("../frame_request.zig");
 const display = @import("../display/display.zig");
@@ -21,7 +22,7 @@ const ROW_BYTES: u32 = WIDTH * 4;
 /// Describes one frame for the presenter.
 pub const FrameRequest = request_types.FrameRequest;
 /// Names a retained composition layer.
-pub const Layer = enum { overlay, osd, badge };
+pub const Layer = presenter_types.Layer;
 /// Holds the page a prepared frame targets.
 pub const Frame = struct {
     /// Names the display page the frame targets.
@@ -55,36 +56,14 @@ pub const Scaled = struct {
 
 const max_pages = 4;
 /// Reports how a presentation attempt ended.
-pub const Status = enum {
-    /// The frame reached the display.
-    presented,
-    /// The display cannot take the frame, so the caller should present in software.
-    unavailable,
-    /// The frame was accepted but could not be written.
-    failed,
-};
+pub const Status = presenter_types.Status;
 /// Reports that presented frames land in framebuffer pages the runner pans to.
 pub const composes_pages = true;
 /// Reports that frames can be presented synchronously onto the one shown page when the framebuffer
 /// cannot hold more pages (the XU's fb is a single 480x640 page): the RGA writes it in a few ms.
 pub const presents_single_page = true;
 /// Describes the framebuffer the presenter writes pages into.
-pub const DisplayLayout = struct {
-    /// Gives the open framebuffer descriptor.
-    fd: i32,
-    /// Counts display pages available for page flipping.
-    page_count: u32,
-    /// Gives the framebuffer row stride in bytes.
-    line_length_bytes: u32,
-    /// Gives the visible row count of one page.
-    rows: u32,
-    /// Gives the total row count across all pages.
-    virtual_rows: u32,
-    /// Reports whether the framebuffer is memory-mapped.
-    mapped: bool,
-    /// Reports whether pages are flipped by an asynchronous worker.
-    buffered: bool,
-};
+pub const DisplayLayout = presenter_types.DisplayLayout;
 
 var injected: ?display.Fb = null;
 var screen: ?XuDisplay = null;

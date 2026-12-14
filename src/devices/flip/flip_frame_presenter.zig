@@ -1,6 +1,7 @@
 //! Composes and presents runner frames on the Flip through ordered MI_GFX operations.
 
 const std = @import("std");
+const presenter_types = @import("presenter_types");
 const builtin = @import("builtin");
 const device = @import("device");
 const shared_log = @import("log");
@@ -40,32 +41,10 @@ const screen_width: u32 = device.config.screen_width;
 const screen_height: u32 = device.config.screen_height;
 
 /// Reports how a presentation attempt ended.
-pub const Status = enum {
-    /// The frame reached the display.
-    presented,
-    /// The display cannot take the frame, so the caller should present in software.
-    unavailable,
-    /// The hardware rejected the frame after it was accepted.
-    failed,
-};
+pub const Status = presenter_types.Status;
 
 /// Describes the framebuffer the presenter will write pages into.
-pub const DisplayLayout = struct {
-    /// Gives the open framebuffer descriptor.
-    fd: i32,
-    /// Counts display pages available for page flipping.
-    page_count: u32,
-    /// Gives the framebuffer row stride in bytes.
-    line_length_bytes: u32,
-    /// Gives the visible row count of one page.
-    rows: u32,
-    /// Gives the total row count across all pages.
-    virtual_rows: u32,
-    /// Reports whether the framebuffer is memory-mapped.
-    mapped: bool,
-    /// Reports whether pages are flipped by an asynchronous worker.
-    buffered: bool,
-};
+pub const DisplayLayout = presenter_types.DisplayLayout;
 
 /// Reports which presenter resources exist so a request can be accepted before locking.
 pub const Availability = struct {

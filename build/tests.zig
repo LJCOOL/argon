@@ -33,7 +33,9 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
 
     const host_ui_mod = hostModule(b, optimize, .{ .root = "src/ui/ui.zig", .imports = &.{.{ .name = "z2d", .module = host_z2d_mod }} });
 
+    const host_presenter_types_mod = hostModule(b, optimize, .{ .root = "src/devices/presenter_types.zig", .imports = &.{.{ .name = "z2d", .module = host_z2d_mod }} });
     const test_dev_mod = hostModule(b, optimize, .{ .root = "src/devices/test_device.zig" });
+    test_dev_mod.addImport("presenter_types", host_presenter_types_mod);
     test_dev_mod.addImport("release_paths", hostModule(b, optimize, .{ .root = "src/shared/release_paths.zig", .libc = true }));
 
     const host_core_frame_mod = hostModule(b, optimize, .{ .root = "src/shared/core_frame.zig" });
@@ -284,6 +286,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
         .{ .name = "display_effect", .module = host_display_effect_mod },
         .{ .name = "brick_disp", .module = host_brick_disp_mod },
         .{ .name = "fb", .module = host_fb_mod },
+        .{ .name = "presenter_types", .module = host_presenter_types_mod },
     } });
 
     _ = addTest(b, test_step, optimize, .{
@@ -388,6 +391,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
             .{ .name = "fb", .module = host_fb_mod },
             .{ .name = "flip_gfx_backend", .module = host_flip_gfx_backend_mod },
             .{ .name = "z2d", .module = host_z2d_mod },
+            .{ .name = "presenter_types", .module = host_presenter_types_mod },
         },
     });
 
@@ -408,6 +412,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
             .{ .name = "device", .module = test_dev_mod },
             .{ .name = "fb", .module = host_fb_mod },
             .{ .name = "log", .module = test_log_mod },
+            .{ .name = "presenter_types", .module = host_presenter_types_mod },
         },
     });
     const host_audio_periods_mod = hostModule(b, optimize, .{ .root = "src/runner/audio/audio_periods.zig" });
@@ -999,6 +1004,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     host_flip_gfx_presenter_mod.addImport("art_frame_plan", host_art_frame_plan_mod);
     _ = addTest(b, test_step, optimize, .{ .root = "src/devices/brick_gles_presenter_test.zig", .debug = true, .libc = true, .imports = &.{
         .{ .name = "art_frame_plan", .module = host_art_frame_plan_mod },
+        .{ .name = "presenter_types", .module = host_presenter_types_mod },
         .{ .name = "fb", .module = host_fb_mod },
         .{ .name = "z2d", .module = host_z2d_mod },
         .{ .name = "brick_disp", .module = host_brick_disp_mod },
@@ -1007,6 +1013,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     // The real art_frame_plan pulls in the test device, which shares config.zig with these files.
     _ = addTest(b, test_step, optimize, .{ .root = "src/devices/xu_mini_m_presenter_test.zig", .debug = true, .libc = true, .imports = &.{
         .{ .name = "art_frame_plan", .module = hostModule(b, optimize, .{ .root = "src/devices/test_art_frame_plan.zig" }) },
+        .{ .name = "presenter_types", .module = host_presenter_types_mod },
         .{ .name = "fb", .module = host_fb_mod },
         .{ .name = "z2d", .module = host_z2d_mod },
         .{ .name = "log", .module = test_log_mod },

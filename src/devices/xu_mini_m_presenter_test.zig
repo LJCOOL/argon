@@ -723,3 +723,13 @@ test "the cheats card fits the OSD layer" {
     try std.testing.expectEqual(fb_frame_presenter.Status.presented, fb_frame_presenter.present(frame));
     try std.testing.expectEqual(@as(u32, 0xffff0000), fake.pixel(1, 320, 461));
 }
+
+test "presenters share one set of frame records" {
+    const types = @import("presenter_types");
+    try std.testing.expect(fb_presenter.SubmitInfo == types.SubmitInfo);
+    try std.testing.expect(fb_presenter.Lease == types.Lease);
+    try std.testing.expect(fb_presenter.Completion == types.Completion);
+    try std.testing.expect(fb_frame_presenter.DisplayLayout == types.DisplayLayout);
+    try std.testing.expect(fb_frame_presenter.Status == types.Status);
+    try std.testing.expect(fb_frame_presenter.Layer == types.Layer);
+}
