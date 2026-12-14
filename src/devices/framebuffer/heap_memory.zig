@@ -1,4 +1,4 @@
-//! Backs launcher artwork with plain heap memory: the XU presenters read it on the CPU.
+//! Backs launcher artwork with plain heap memory: the framebuffer presenters read it on the CPU.
 
 const std = @import("std");
 

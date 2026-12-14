@@ -3,11 +3,15 @@ const fb_mod = @import("fb");
 const contract = @import("contract.zig");
 const panel_order = @import("panel_order.zig");
 const frame_request = @import("frame_request.zig");
-const fb_presenter = @import("xu_mini_m/fb_presenter.zig");
-const fb_frame_presenter = @import("xu_mini_m/fb_frame_presenter.zig");
-const heap_display_memory = @import("xu_mini_m/heap_display_memory.zig");
+const launcher_presenter = @import("framebuffer/launcher_presenter.zig");
+const frame_presenter = @import("framebuffer/frame_presenter.zig");
+const heap_memory = @import("framebuffer/heap_memory.zig");
+const xu_screen = @import("xu_mini_m/screen.zig");
 const display = @import("display/display.zig");
 const xu = @import("xu_mini_m.zig");
+
+const LauncherPresenter = launcher_presenter.Presenter(xu_screen);
+const fb_frame_presenter = frame_presenter.FramePresenter(xu_screen);
 
 const W = xu.config.screen_width;
 const H = xu.config.screen_height;
@@ -23,13 +27,18 @@ const FakeFb = struct {
     fail_pan: bool = false,
 
     fn create(allocator: std.mem.Allocator, pages: u32) !FakeFb {
+        return createSized(allocator, pages, PHYS.w, PHYS.h);
+    }
+
+    /// Makes a framebuffer of any panel size; `width` and `height` are in panel order.
+    fn createSized(allocator: std.mem.Allocator, pages: u32, width: u32, height: u32) !FakeFb {
         var info = std.mem.zeroes(fb_mod.FbVarScreenInfo);
-        info.xres = PHYS.w;
-        info.yres = PHYS.h;
-        info.xres_virtual = PHYS.w;
-        info.yres_virtual = PHYS.h * pages;
+        info.xres = width;
+        info.yres = height;
+        info.xres_virtual = width;
+        info.yres_virtual = height * pages;
         info.bits_per_pixel = 32;
-        const mapped = try allocator.alloc(u8, PAGE_BYTES * pages);
+        const mapped = try allocator.alloc(u8, @as(usize, width) * 4 * height * pages);
         @memset(mapped, 0);
         return .{ .var_info = info, .mapped = mapped };
     }
@@ -54,7 +63,7 @@ const FakeFb = struct {
     }
 
     fn fb(self: *FakeFb) display.Fb {
-        return .{ .context = self, .getVarFn = getVar, .panFn = pan, .mapped = self.mapped, .line_length = PHYS.w * 4 };
+        return .{ .context = self, .getVarFn = getVar, .panFn = pan, .mapped = self.mapped, .line_length = self.var_info.xres * 4 };
     }
 
     fn pixel(self: *const FakeFb, page: u32, x: u32, y: u32) u32 {
@@ -68,7 +77,7 @@ fn fillPattern(pixels: []u32, salt: u32) void {
     for (pixels, 0..) |*p, i| p.* = 0xff000000 | (@as(u32, @intCast(i)) +% salt);
 }
 
-fn submitInfo() fb_presenter.SubmitInfo {
+fn submitInfo() launcher_presenter.SubmitInfo {
     return .{ .frame_start_ns = 1, .acquire_wait_ns = 0, .render_done_ns = 2, .screen_kind = null };
 }
 
@@ -76,7 +85,7 @@ test "presenter falls back to single buffer" {
     const allocator = std.testing.allocator;
     var fake = try FakeFb.create(allocator, 1);
     defer fake.destroy(allocator);
-    var presenter = fb_presenter.Presenter.initWithFb(allocator, std.testing.io, fake.fb());
+    var presenter = LauncherPresenter.initWithFb(allocator, std.testing.io, fake.fb());
     defer presenter.deinit();
     presenter.start();
     try std.testing.expect(presenter.enabled());
@@ -89,7 +98,7 @@ test "presenter falls back to single buffer" {
     }
     try std.testing.expectEqual(@as(u32, 0), fake.pans);
 
-    var completions: [4]fb_presenter.Completion = undefined;
+    var completions: [4]launcher_presenter.Completion = undefined;
     try std.testing.expectEqual(@as(usize, 2), presenter.drainCompletions(&completions));
     try std.testing.expectEqual(@as(u64, 0), completions[0].fence_ns);
     try std.testing.expectEqual(@as(u32, 0), presenter.takeCounters().failed);
@@ -99,7 +108,7 @@ test "presenter pans alternate pages" {
     const allocator = std.testing.allocator;
     var fake = try FakeFb.create(allocator, 2);
     defer fake.destroy(allocator);
-    var presenter = fb_presenter.Presenter.initWithFb(allocator, std.testing.io, fake.fb());
+    var presenter = LauncherPresenter.initWithFb(allocator, std.testing.io, fake.fb());
     defer presenter.deinit();
     presenter.start();
 
@@ -124,7 +133,7 @@ test "presenter switches to single buffer after a failed pan" {
     var fake = try FakeFb.create(allocator, 2);
     defer fake.destroy(allocator);
     fake.fail_pan = true;
-    var presenter = fb_presenter.Presenter.initWithFb(allocator, std.testing.io, fake.fb());
+    var presenter = LauncherPresenter.initWithFb(allocator, std.testing.io, fake.fb());
     defer presenter.deinit();
     presenter.start();
 
@@ -142,7 +151,7 @@ test "presenter stays disabled on unexpected geometry" {
     var fake = try FakeFb.create(allocator, 1);
     defer fake.destroy(allocator);
     fake.var_info.bits_per_pixel = 16;
-    var presenter = fb_presenter.Presenter.initWithFb(allocator, std.testing.io, fake.fb());
+    var presenter = LauncherPresenter.initWithFb(allocator, std.testing.io, fake.fb());
     defer presenter.deinit();
     presenter.start();
     try std.testing.expect(!presenter.enabled());
@@ -153,7 +162,7 @@ test "cancelled lease can be acquired again" {
     const allocator = std.testing.allocator;
     var fake = try FakeFb.create(allocator, 1);
     defer fake.destroy(allocator);
-    var presenter = fb_presenter.Presenter.initWithFb(allocator, std.testing.io, fake.fb());
+    var presenter = LauncherPresenter.initWithFb(allocator, std.testing.io, fake.fb());
     defer presenter.deinit();
     presenter.start();
     const lease = presenter.acquire() orelse return error.NoLease;
@@ -166,16 +175,16 @@ test "cancelled lease can be acquired again" {
 test "straight alpha layer blends with opacity and brightness" {
     var dst = [_]u32{ 0xff000000, 0xff000000 };
     // White at full alpha, drawn at half opacity and full brightness.
-    fb_presenter.blendStraight(&dst[0], 0xffffffff, 128, 255);
+    launcher_presenter.blendStraight(&dst[0], 0xffffffff, 128, 255);
     try std.testing.expectEqual(@as(u32, 0xff808080), dst[0]);
     // White at full alpha and opacity, drawn at zero brightness.
-    fb_presenter.blendStraight(&dst[1], 0xffffffff, 255, 0);
+    launcher_presenter.blendStraight(&dst[1], 0xffffffff, 255, 0);
     try std.testing.expectEqual(@as(u32, 0xff000000), dst[1]);
 }
 
 test "premultiplied foreground composites over primary" {
     var dst: u32 = 0xff0000ff;
-    fb_presenter.blendPremultiplied(&dst, 0x80800000);
+    launcher_presenter.blendPremultiplied(&dst, 0x80800000);
     try std.testing.expectEqual(@as(u32, 0xff80007f), dst);
 }
 
@@ -184,7 +193,7 @@ test "layered submit composes background, layers and foreground, then releases t
     const allocator = std.testing.allocator;
     var fake = try FakeFb.create(allocator, 1);
     defer fake.destroy(allocator);
-    var presenter = fb_presenter.Presenter.initWithFb(allocator, std.testing.io, fake.fb());
+    var presenter = LauncherPresenter.initWithFb(allocator, std.testing.io, fake.fb());
     defer presenter.deinit();
     presenter.start();
 
@@ -245,7 +254,7 @@ test "frame presenter rotates a display image into its page" {
 }
 
 test "heap display memory allocates and frees" {
-    const DM = heap_display_memory.DisplayMemory;
+    const DM = heap_memory.DisplayMemory;
     try std.testing.expect(DM.isOpen());
     var a = DM.alloc(4096) orelse return error.NoBuffer;
     var b = DM.alloc(64) orelse return error.NoBuffer;
@@ -270,13 +279,13 @@ const StubAudio = struct {
 
 test "contract satisfied" {
     comptime contract.requireAll(
-        fb_presenter.Presenter,
-        fb_presenter.Lease,
-        fb_presenter.SubmitInfo,
-        fb_presenter.Completion,
+        LauncherPresenter,
+        launcher_presenter.Lease,
+        launcher_presenter.SubmitInfo,
+        launcher_presenter.Completion,
         fb_frame_presenter,
         StubAudio,
-        heap_display_memory.DisplayMemory,
+        heap_memory.DisplayMemory,
     );
     try std.testing.expect(fb_frame_presenter.composes_pages);
 }
@@ -285,7 +294,7 @@ test "launcher presenter turns frames onto the panel and pans" {
     const allocator = std.testing.allocator;
     var fake = try FakeFb.create(allocator, 2);
     defer fake.destroy(allocator);
-    var presenter = fb_presenter.Presenter.initWithFb(allocator, std.testing.io, fake.fb());
+    var presenter = LauncherPresenter.initWithFb(allocator, std.testing.io, fake.fb());
     defer presenter.deinit();
     presenter.start();
     try std.testing.expect(presenter.enabled());
@@ -726,10 +735,62 @@ test "the cheats card fits the OSD layer" {
 
 test "presenters share one set of frame records" {
     const types = @import("presenter_types");
-    try std.testing.expect(fb_presenter.SubmitInfo == types.SubmitInfo);
-    try std.testing.expect(fb_presenter.Lease == types.Lease);
-    try std.testing.expect(fb_presenter.Completion == types.Completion);
+    try std.testing.expect(launcher_presenter.SubmitInfo == types.SubmitInfo);
+    try std.testing.expect(launcher_presenter.Lease == types.Lease);
+    try std.testing.expect(launcher_presenter.Completion == types.Completion);
     try std.testing.expect(fb_frame_presenter.DisplayLayout == types.DisplayLayout);
     try std.testing.expect(fb_frame_presenter.Status == types.Status);
     try std.testing.expect(fb_frame_presenter.Layer == types.Layer);
+}
+
+const Upright = struct {
+    pub const width: u32 = 320;
+    pub const height: u32 = 240;
+    pub const ui_scale: u8 = 1;
+    pub const log_name = "test";
+    pub const Display = display.Display(.upright);
+    pub const presents_single_page = false;
+    pub fn open() display.Error!Display {
+        return error.OpenFailed;
+    }
+    pub fn selfCheckBlend(_: []u32) void {}
+};
+
+test "framebuffer presenters work for an upright screen of another size" {
+    const allocator = std.testing.allocator;
+    const Frames = frame_presenter.FramePresenter(Upright);
+    try std.testing.expect(!Frames.presents_single_page);
+    try std.testing.expectEqual(@as(?u32, 320 * 4), Frames.stagingStrideBytes(320));
+    try std.testing.expectEqual(@as(?u32, null), Frames.stagingStrideBytes(321));
+
+    var fake = try FakeFb.createSized(allocator, 1, Upright.width, Upright.height);
+    defer fake.destroy(allocator);
+    var presenter = launcher_presenter.Presenter(Upright).initWithFb(allocator, std.testing.io, fake.fb());
+    defer presenter.deinit();
+    presenter.start();
+    const lease = presenter.acquire() orelse return error.NoLease;
+    try std.testing.expectEqual(@as(usize, 320 * 240), lease.pixels.len);
+    fillPattern(lease.pixels, 0);
+    try std.testing.expect(presenter.submit(lease, submitInfo()));
+    // The panel is upright, so pixel (5, 2) sits at row 2, column 5.
+    try std.testing.expectEqual(@as(u32, 0xff000000) | (2 * 320 + 5), std.mem.readInt(u32, fake.mapped[(2 * 320 + 5) * 4 ..][0..4], .little));
+
+    Frames.withFb(fake.fb());
+    defer Frames.withFb(null);
+    try std.testing.expect(Frames.init(.{ .fd = -1, .page_count = 1, .line_length_bytes = 320 * 4, .rows = 240, .virtual_rows = 240, .mapped = true, .buffered = false }));
+    defer Frames.deinit();
+    const request = frame_request.FrameRequest{ .content = .display_image, .page = 0 };
+    const frame = Frames.beginFrame(&request) orelse return error.NoFrame;
+    @memset(Frames.stagingPixels(frame).?, 0xff123456);
+    try std.testing.expectEqual(Frames.Status.presented, Frames.present(frame));
+    try std.testing.expectEqual(@as(u32, 0xff123456), std.mem.readInt(u32, fake.mapped[fake.mapped.len - 4 ..][0..4], .little));
+}
+
+test "a screen that cannot open leaves the presenters disabled" {
+    var presenter = launcher_presenter.Presenter(Upright).init(std.testing.allocator, std.testing.io, -1, false, undefined, undefined);
+    defer presenter.deinit();
+    presenter.start();
+    try std.testing.expect(!presenter.enabled());
+    const Frames = frame_presenter.FramePresenter(Upright);
+    try std.testing.expect(!Frames.init(.{ .fd = -1, .page_count = 1, .line_length_bytes = 320 * 4, .rows = 240, .virtual_rows = 240, .mapped = true, .buffered = false }));
 }
