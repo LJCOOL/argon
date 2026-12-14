@@ -81,21 +81,24 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
 
     _ = addTest(b, test_step, optimize, .{ .root = "src/devices/panel_order_test.zig", .debug = true, .step = .{ "run-panel_order_tests", "Run the panel orientation mapping tests" } });
 
+    const backend_imports = [_]std.Build.Module.Import{
+        .{ .name = "device", .module = test_dev_mod },
+        .{ .name = "level_store", .module = hostModule(b, optimize, .{ .root = "src/devices/common/level_store.zig", .debug = true }) },
+        .{ .name = "alsa_ctl", .module = hostModule(b, optimize, .{ .root = "src/devices/alsa/ctl.zig", .debug = true }) },
+    };
     _ = addTest(b, test_step, optimize, .{ .root = "src/devices/brick_test.zig", .debug = true, .imports = &.{.{ .name = "log", .module = test_log_mod }} });
 
     _ = addTest(b, test_step, optimize, .{ .root = "src/devices/brick_input_test.zig", .debug = true });
     _ = addTest(b, test_step, optimize, .{ .root = "src/devices/xu_mini_m_rotate_test.zig", .debug = true, .step = .{ "run-xu_mini_m_rotate_tests", "Run XU Mini M rotated blit host tests" } });
     _ = addTest(b, test_step, optimize, .{ .root = "src/devices/xu_mini_m_test.zig", .debug = true, .imports = &.{.{ .name = "log", .module = test_log_mod }}, .step = .{ "run-xu_mini_m_tests", "Run XU Mini M device config host tests" } });
-    _ = addTest(b, test_step, optimize, .{ .root = "src/devices/xu_mini_m_backend_test.zig", .debug = true, .step = .{ "run-xu_mini_m_backend_tests", "Run XU Mini M backend host tests" } });
+    _ = addTest(b, test_step, optimize, .{ .root = "src/devices/xu_mini_m_backend_test.zig", .debug = true, .imports = &backend_imports, .step = .{ "run-xu_mini_m_backend_tests", "Run XU Mini M backend host tests" } });
     _ = addTest(b, test_step, optimize, .{ .root = "src/devices/xu_mini_m_input_test.zig", .debug = true, .imports = &.{.{ .name = "log", .module = test_log_mod }}, .step = .{ "run-xu_mini_m_input_tests", "Run XU Mini M input host tests" } });
 
+    _ = addTest(b, test_step, optimize, .{ .root = "src/devices/common/level_store_test.zig", .debug = true, .step = .{ "run-level_store_tests", "Run the saved volume and brightness file tests" } });
     _ = addTest(b, test_step, optimize, .{ .root = "src/devices/brick_audio_test.zig", .debug = true });
 
     const host_brick_disp_mod = hostModule(b, optimize, .{ .root = "src/devices/brick/disp.zig", .debug = true });
-    _ = addTest(b, test_step, optimize, .{ .root = "src/devices/brick_backend_test.zig", .debug = true, .imports = &.{
-        .{ .name = "log", .module = test_log_mod },
-        .{ .name = "brick_disp", .module = host_brick_disp_mod },
-    } });
+    _ = addTest(b, test_step, optimize, .{ .root = "src/devices/brick_backend_test.zig", .debug = true, .imports = &(backend_imports ++ [_]std.Build.Module.Import{.{ .name = "brick_disp", .module = host_brick_disp_mod }}), .step = .{ "run-brick_backend_tests", "Run the Brick backend host tests" } });
 
     _ = addTest(b, test_step, optimize, .{ .root = "src/devices/brick_disp_test.zig", .debug = true });
 

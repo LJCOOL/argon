@@ -127,6 +127,10 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
         .flip => "src/devices/flip_backend.zig",
         .brick => "src/devices/brick_backend.zig",
         .xu_mini_m => "src/devices/xu_mini_m_backend.zig",
+    }, .imports = &.{
+        .{ .name = "device", .module = device_mod },
+        .{ .name = "level_store", .module = appModule(b, target, optimize, .{ .root = "src/devices/common/level_store.zig" }) },
+        .{ .name = "alsa_ctl", .module = appModule(b, target, optimize, .{ .root = "src/devices/alsa/ctl.zig" }) },
     } });
     // One module for disp.zig, shared by the backend and the Brick presenter.
     const brick_disp_mod = appModule(b, target, optimize, .{ .root = "src/devices/brick/disp.zig" });

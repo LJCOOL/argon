@@ -1,7 +1,6 @@
 const std = @import("std");
 const backend = @import("brick_backend.zig");
-const alsa_ctl = @import("alsa/ctl.zig");
-const brick = @import("brick.zig");
+const alsa_ctl = @import("alsa_ctl");
 
 test "brightness levels map onto the Brick backlight table" {
     try std.testing.expectEqual(@as(u32, 8), backend.backlightForDuty(6));
@@ -26,11 +25,6 @@ test "fillBool addresses a mixer control by name" {
     try std.testing.expectEqual(@as(c_long, 0), v.value.integer[0]);
     alsa_ctl.fillBool(&v, "HpSpeaker Switch", true);
     try std.testing.expectEqual(@as(c_long, 1), v.value.integer[0]);
-}
-
-test "backend persist paths match the device's" {
-    try std.testing.expectEqualStrings(brick.brightness_persist_path, backend.brightness_persist_path);
-    try std.testing.expectEqualStrings(brick.volume_persist_path, backend.volume_persist_path);
 }
 
 test "formatRgbHex writes the driver colour format" {

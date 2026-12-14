@@ -2,8 +2,10 @@
 
 const std = @import("std");
 const linux = std.os.linux;
+const device = @import("device");
+const level_store = @import("level_store");
 const disp = @import("brick_disp");
-const alsa_ctl = @import("alsa/ctl.zig");
+const alsa_ctl = @import("alsa_ctl");
 
 /// Selects the display-engine device that sets the backlight.
 pub const disp_path = "/dev/disp";
@@ -13,19 +15,6 @@ pub const control_path = "/dev/snd/controlC0";
 
 /// Names the codec switch that powers the speaker path.
 pub const speaker_switch = "HpSpeaker Switch";
-
-/// Selects transient brightness persistence.
-pub const brightness_tmpfs_path = "/tmp/argon-brightness";
-
-/// Selects transient volume persistence.
-pub const volume_tmpfs_path = "/tmp/argon-volume";
-
-// Literal paths: this module must not import brick.zig, which belongs to the device module.
-/// Selects persistent brightness storage.
-pub const brightness_persist_path = "/mnt/SDCARD/.data/brightness-brick";
-
-/// Selects persistent volume storage.
-pub const volume_persist_path = "/mnt/SDCARD/.data/volume-brick";
 
 const backlight_levels = [11]u32{ 8, 16, 28, 44, 64, 88, 112, 144, 176, 216, 255 };
 
@@ -45,20 +34,13 @@ pub const brightness = struct {
         disp.setBrightness(fd, backlightForDuty(duty)) catch return error.IO;
     }
 
-    /// Formatting/open failures return `error.IO`; writes ignored.
-    pub fn writeTmpfs(duty: u32) error{IO}!void {
-        try writeNumber(brightness_tmpfs_path, duty);
-    }
-
-    /// Reads bytes; distinguishes missing files.
-    pub fn readPersist(buf: *[8]u8) error{ FileNotFound, IO }!usize {
-        return readFile(brightness_persist_path, buf);
-    }
-
-    /// Open failures return `error.IO`; writes ignored.
-    pub fn writePersist(bytes: []const u8) error{IO}!void {
-        try writeFile(brightness_persist_path, bytes);
-    }
+    const store = level_store.LevelStore(linux, .{ .tmpfs = device.brightness_tmpfs_path, .persist = device.brightness_persist_path });
+    /// Publishes the level for other processes.
+    pub const writeTmpfs = store.writeTmpfs;
+    /// Reads the saved level.
+    pub const readPersist = store.readPersist;
+    /// Saves the level across reboots.
+    pub const writePersist = store.writePersist;
 };
 
 /// Provides hardware volume operations.
@@ -66,20 +48,13 @@ pub const volume = struct {
     /// Accepts the authoritative in-process volume level; the codec mixer stays at stock levels.
     pub fn setVolume(_: u8) error{IO}!void {}
 
-    /// Formatting/open failures return `error.IO`; writes ignored.
-    pub fn writeTmpfs(pct: u8) error{IO}!void {
-        try writeNumber(volume_tmpfs_path, pct);
-    }
-
-    /// Reads bytes; distinguishes missing files.
-    pub fn readPersist(buf: *[16]u8) error{ FileNotFound, IO }!usize {
-        return readFile(volume_persist_path, buf);
-    }
-
-    /// Open failures return `error.IO`; writes ignored.
-    pub fn writePersist(bytes: []const u8) error{IO}!void {
-        try writeFile(volume_persist_path, bytes);
-    }
+    const store = level_store.LevelStore(linux, .{ .tmpfs = device.volume_tmpfs_path, .persist = device.volume_persist_path });
+    /// Publishes the level for other processes.
+    pub const writeTmpfs = store.writeTmpfs;
+    /// Reads the saved level.
+    pub const readPersist = store.readPersist;
+    /// Saves the level across reboots.
+    pub const writePersist = store.writePersist;
 };
 
 /// Provides hardware audio mute operations.
@@ -121,40 +96,13 @@ pub const lights = struct {
     pub fn write(rgb: u24, scale: u32) error{IO}!void {
         // On card, max_scale alone left the sticks and front at their stock limit of 40, so every limit is set,
         // and set before the effect starts in case the driver latches it then.
-        inline for (led_scale_files) |file| try writeNumber(led_root ++ "/" ++ file, scale);
+        inline for (led_scale_files) |file| try level_store.writeNumber(linux, led_root ++ "/" ++ file, scale);
         var hex_buf: [7]u8 = undefined;
         const hex = formatRgbHex(rgb, &hex_buf);
         inline for (led_zones) |zone| {
-            try writeFile(led_root ++ "/effect_rgb_hex_" ++ zone, hex);
-            try writeFile(led_root ++ "/effect_cycles_" ++ zone, "-1\n");
-            try writeNumber(led_root ++ "/effect_" ++ zone, effectForScale(scale));
+            try level_store.writeFile(linux, led_root ++ "/effect_rgb_hex_" ++ zone, hex);
+            try level_store.writeFile(linux, led_root ++ "/effect_cycles_" ++ zone, "-1\n");
+            try level_store.writeNumber(linux, led_root ++ "/effect_" ++ zone, effectForScale(scale));
         }
     }
 };
-
-fn writeNumber(path: [*:0]const u8, value: u32) error{IO}!void {
-    var buf: [12]u8 = undefined;
-    const content = std.fmt.bufPrint(&buf, "{d}\n", .{value}) catch return error.IO;
-    try writeFile(path, content);
-}
-
-fn writeFile(path: [*:0]const u8, bytes: []const u8) error{IO}!void {
-    const rc: isize = @bitCast(linux.open(path, .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true, .CLOEXEC = true }, 0o644));
-    if (rc < 0) return error.IO;
-    const fd: i32 = @intCast(rc);
-    _ = linux.write(fd, bytes.ptr, bytes.len);
-    _ = linux.close(fd);
-}
-
-fn readFile(path: [*:0]const u8, buf: []u8) error{ FileNotFound, IO }!usize {
-    const rc: isize = @bitCast(linux.open(path, .{ .ACCMODE = .RDONLY, .CLOEXEC = true }, 0));
-    if (rc < 0) {
-        if (-rc == @as(isize, @intFromEnum(linux.E.NOENT))) return error.FileNotFound;
-        return error.IO;
-    }
-    const fd: i32 = @intCast(rc);
-    defer _ = linux.close(fd);
-    const n: isize = @bitCast(linux.read(fd, buf.ptr, buf.len));
-    if (n <= 0) return 0;
-    return @intCast(n);
-}

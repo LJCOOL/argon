@@ -1,6 +1,6 @@
 const std = @import("std");
 const backend = @import("xu_mini_m_backend.zig");
-const alsa_ctl = @import("alsa/ctl.zig");
+const alsa_ctl = @import("alsa_ctl");
 
 test "backlight levels stay within max_brightness 100" {
     try std.testing.expectEqual(@as(u32, 100), backend.backlightForDuty(100));

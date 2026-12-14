@@ -2,24 +2,14 @@
 
 const std = @import("std");
 const linux = std.os.linux;
+const device = @import("device");
+const level_store = @import("level_store");
 
 /// Selects the hardware brightness duty-cycle node.
 pub const duty_path = "/sys/class/pwm/pwmchip0/pwm0/duty_cycle";
 
 /// Selects the hardware brightness enable node.
 pub const enable_path = "/sys/class/pwm/pwmchip0/pwm0/enable";
-
-/// Selects transient brightness persistence.
-pub const brightness_tmpfs_path = "/tmp/argon-brightness";
-
-/// Selects transient volume persistence.
-pub const volume_tmpfs_path = "/tmp/argon-volume";
-
-/// Selects persistent brightness storage.
-pub const brightness_persist_path = "/mnt/SDCARD/.data/brightness";
-
-/// Selects persistent volume storage.
-pub const volume_persist_path = "/mnt/SDCARD/.data/volume";
 
 /// Provides hardware brightness operations.
 pub const brightness = struct {
@@ -46,47 +36,13 @@ pub const brightness = struct {
         _ = linux.close(fd);
     }
 
-    /// Formatting/open failures return `error.IO`; writes ignored.
-    pub fn writeTmpfs(duty: u32) error{IO}!void {
-        var buf: [8]u8 = undefined;
-        const content = std.fmt.bufPrint(&buf, "{d}\n", .{duty}) catch return error.IO;
-        const path: [*:0]const u8 = brightness_tmpfs_path;
-        const fd_raw = linux.open(path, .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true, .CLOEXEC = true }, 0o644);
-        const fd_i: isize = @bitCast(fd_raw);
-        if (fd_i < 0) return error.IO;
-        const fd: i32 = @intCast(fd_i);
-        _ = linux.write(fd, content.ptr, content.len);
-        _ = linux.close(fd);
-    }
-
-    /// Reads bytes; distinguishes missing files.
-    pub fn readPersist(buf: *[8]u8) error{ FileNotFound, IO }!usize {
-        const path: [*:0]const u8 = brightness_persist_path;
-        const fd_raw = linux.open(path, .{ .ACCMODE = .RDONLY, .CLOEXEC = true }, 0);
-        const fd_i: isize = @bitCast(fd_raw);
-        if (fd_i < 0) {
-            if (-fd_i == @as(isize, @intFromEnum(linux.E.NOENT))) return error.FileNotFound;
-            return error.IO;
-        }
-        const fd: i32 = @intCast(fd_i);
-        defer _ = linux.close(fd);
-
-        const n = linux.read(fd, buf, buf.len);
-        const n_i: isize = @bitCast(n);
-        if (n_i <= 0) return 0;
-        return @intCast(n_i);
-    }
-
-    /// Open failures return `error.IO`; writes ignored.
-    pub fn writePersist(bytes: []const u8) error{IO}!void {
-        const path: [*:0]const u8 = brightness_persist_path;
-        const fd_raw = linux.open(path, .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true, .CLOEXEC = true }, 0o644);
-        const fd_i: isize = @bitCast(fd_raw);
-        if (fd_i < 0) return error.IO;
-        const fd: i32 = @intCast(fd_i);
-        _ = linux.write(fd, bytes.ptr, bytes.len);
-        _ = linux.close(fd);
-    }
+    const store = level_store.LevelStore(linux, .{ .tmpfs = device.brightness_tmpfs_path, .persist = device.brightness_persist_path });
+    /// Publishes the level for other processes.
+    pub const writeTmpfs = store.writeTmpfs;
+    /// Reads the saved level.
+    pub const readPersist = store.readPersist;
+    /// Saves the level across reboots.
+    pub const writePersist = store.writePersist;
 };
 
 /// Provides hardware volume operations.
@@ -94,47 +50,13 @@ pub const volume = struct {
     /// Accepts the authoritative in-process volume level.
     pub fn setVolume(_: u8) error{IO}!void {}
 
-    /// Formatting/open failures return `error.IO`; writes ignored.
-    pub fn writeTmpfs(pct: u8) error{IO}!void {
-        var buf: [8]u8 = undefined;
-        const content = std.fmt.bufPrint(&buf, "{d}\n", .{pct}) catch return error.IO;
-        const path: [*:0]const u8 = volume_tmpfs_path;
-        const fd_raw = linux.open(path, .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true, .CLOEXEC = true }, 0o644);
-        const fd_i: isize = @bitCast(fd_raw);
-        if (fd_i < 0) return error.IO;
-        const fd: i32 = @intCast(fd_i);
-        _ = linux.write(fd, content.ptr, content.len);
-        _ = linux.close(fd);
-    }
-
-    /// Reads bytes; distinguishes missing files.
-    pub fn readPersist(buf: *[16]u8) error{ FileNotFound, IO }!usize {
-        const path: [*:0]const u8 = volume_persist_path;
-        const fd_raw = linux.open(path, .{ .ACCMODE = .RDONLY, .CLOEXEC = true }, 0);
-        const fd_i: isize = @bitCast(fd_raw);
-        if (fd_i < 0) {
-            if (-fd_i == @as(isize, @intFromEnum(linux.E.NOENT))) return error.FileNotFound;
-            return error.IO;
-        }
-        const fd: i32 = @intCast(fd_i);
-        defer _ = linux.close(fd);
-
-        const n = linux.read(fd, buf, buf.len);
-        const n_i: isize = @bitCast(n);
-        if (n_i <= 0) return 0;
-        return @intCast(n_i);
-    }
-
-    /// Open failures return `error.IO`; writes ignored.
-    pub fn writePersist(bytes: []const u8) error{IO}!void {
-        const path: [*:0]const u8 = volume_persist_path;
-        const fd_raw = linux.open(path, .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true, .CLOEXEC = true }, 0o644);
-        const fd_i: isize = @bitCast(fd_raw);
-        if (fd_i < 0) return error.IO;
-        const fd: i32 = @intCast(fd_i);
-        _ = linux.write(fd, bytes.ptr, bytes.len);
-        _ = linux.close(fd);
-    }
+    const store = level_store.LevelStore(linux, .{ .tmpfs = device.volume_tmpfs_path, .persist = device.volume_persist_path });
+    /// Publishes the level for other processes.
+    pub const writeTmpfs = store.writeTmpfs;
+    /// Reads the saved level.
+    pub const readPersist = store.readPersist;
+    /// Saves the level across reboots.
+    pub const writePersist = store.writePersist;
 };
 
 /// Provides hardware audio mute operations.
