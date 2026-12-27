@@ -1,5 +1,5 @@
 const std = @import("std");
-const backend = @import("xu_mini_m_backend.zig");
+const backend = @import("backend.zig");
 const alsa_ctl = @import("alsa_ctl");
 
 test "backlight levels stay within max_brightness 100" {

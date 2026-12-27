@@ -3,7 +3,7 @@
 const std = @import("std");
 const plan_mod = @import("art_frame_plan");
 const art = plan_mod.TestAccess.art;
-const draw = @import("brick/gles_draw.zig");
+const draw = @import("gles_draw.zig");
 
 fn fakeSource(allocator: std.mem.Allocator, padd: u64) !*art.ArtSource {
     const pixels = try allocator.alloc(u8, 4);

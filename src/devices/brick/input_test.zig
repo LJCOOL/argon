@@ -1,6 +1,6 @@
 const std = @import("std");
-const t = @import("linux_input/input_translate.zig");
-const layout = @import("brick/input_layout.zig").layout;
+const t = @import("../linux_input/input_translate.zig");
+const layout = @import("input_layout.zig").layout;
 
 const EV_SYN = 0;
 const EV_KEY = 1;
@@ -181,8 +181,8 @@ test "sourceForName matches the three Brick devices" {
     try std.testing.expectEqual(@as(?t.Source, null), t.sourceForName(layout, "audiocodec sunxi Audio Jack"));
 }
 
-const evdev = @import("linux_input/evdev.zig");
-const uinput = @import("linux_input/uinput.zig");
+const evdev = @import("../linux_input/evdev.zig");
+const uinput = @import("../linux_input/uinput.zig");
 
 test "evdev and uinput requests match the 64-bit kernel ABI" {
     const IOCTL = std.os.linux.IOCTL;

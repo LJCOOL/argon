@@ -1,8 +1,8 @@
 //! Tests the XU Mini M RGA rotator request and its CPU fallback.
 
 const std = @import("std");
-const display = @import("display/display.zig");
-const subject = @import("xu_mini_m/rga_rotator.zig");
+const display = @import("../display/display.zig");
+const subject = @import("rga_rotator.zig");
 
 const W: u32 = 640;
 const H: u32 = 480;
@@ -12,7 +12,7 @@ fn countLog(_: []const u8) void {
     log_lines += 1;
 }
 
-fn job(src: []const u32, dst: []u32, o: @import("config.zig").PanelOrientation) display.Copy {
+fn job(src: []const u32, dst: []u32, o: @import("../config.zig").PanelOrientation) display.Copy {
     return .{ .orientation = o, .src = src, .width = W, .height = H, .dst = dst, .dst_stride_px = H, .dst_offset_bytes = 0 };
 }
 
@@ -145,7 +145,7 @@ test "blend request rotates the layer rect into the physical page" {
     const rect: display.Rect = .{ .x = 600, .y = 440, .width = 40, .height = 40 };
     const j = blendJob(src, dst, rect, .premultiplied);
     const r = subject.blend90Request(&j) orelse return error.TestUnexpectedResult;
-    const corner = @import("panel_order.zig").point(.rotated_90, rect.x, rect.y, W, H);
+    const corner = @import("../panel_order.zig").point(.rotated_90, rect.x, rect.y, W, H);
     try std.testing.expectEqual(@as(u8, 1), r.rotate_mode);
     try std.testing.expectEqual(@as(u16, 40), r.src.act_w);
     try std.testing.expectEqual(@as(u16, 40), r.src.act_h);

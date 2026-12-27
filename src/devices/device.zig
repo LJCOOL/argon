@@ -15,9 +15,9 @@ pub const StickPositions = ConfigType.StickPositions;
 
 /// Selects values for the active target.
 pub const config: DeviceConfig = switch (build_ops.device) {
-    .flip => @import("flip.zig").config,
-    .brick => @import("brick.zig").config,
-    .xu_mini_m => @import("xu_mini_m.zig").config,
+    .flip => @import("flip/device.zig").config,
+    .brick => @import("brick/device.zig").config,
+    .xu_mini_m => @import("xu_mini_m/device.zig").config,
 };
 
 /// Re-exports the panel orientation enumeration.
@@ -72,11 +72,11 @@ comptime {
 pub const frame_request = @import("frame_request.zig");
 
 const _outputs = switch (build_ops.device) {
-    .flip => @import("flip_outputs.zig"),
+    .flip => @import("flip/outputs.zig"),
     // ALSA audio and display-engine runner frames; the launcher draws through the CPU fallback.
-    .brick => @import("brick_outputs.zig"),
+    .brick => @import("brick/outputs.zig"),
     // CPU framebuffer presenters that rotate into the quarter-turned panel, and ALSA audio.
-    .xu_mini_m => @import("xu_mini_m_outputs.zig"),
+    .xu_mini_m => @import("xu_mini_m/outputs.zig"),
 };
 /// Selects the launcher frame presenter for the build.
 pub const Presenter = _outputs.Presenter;
@@ -153,9 +153,9 @@ pub const last_autosave_path = _paths.last_autosave_path;
 pub const recents_path = _paths.recents_path;
 
 const _hw = switch (build_ops.device) {
-    .flip => @import("flip.zig"),
-    .brick => @import("brick.zig"),
-    .xu_mini_m => @import("xu_mini_m.zig"),
+    .flip => @import("flip/device.zig"),
+    .brick => @import("brick/device.zig"),
+    .xu_mini_m => @import("xu_mini_m/device.zig"),
 };
 /// Identifies the device this build is for.
 pub const id = _hw.id;

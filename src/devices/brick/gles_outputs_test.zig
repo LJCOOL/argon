@@ -1,7 +1,7 @@
 //! Checks that GPU output buffers are never rendered while they may be on screen.
 
 const std = @import("std");
-const outputs = @import("brick/gles_outputs.zig");
+const outputs = @import("gles_outputs.zig");
 
 test "a buffer is not handed out until the vblank after its replacement" {
     var r: outputs.Rotation = .{};

@@ -2,7 +2,7 @@
 
 const std = @import("std");
 const linux = std.os.linux;
-const Config = @import("config.zig");
+const Config = @import("../config.zig");
 
 /// Supplies the Mini Flip hardware configuration.
 pub const config = Config.DeviceConfig{
@@ -43,8 +43,8 @@ pub const config = Config.DeviceConfig{
     .KEY_POWER = 116,
 };
 
-const paths = @import("paths.zig");
-const identity = @import("flip/identity.zig");
+const paths = @import("../paths.zig");
+const identity = @import("identity.zig");
 /// Identifies persistent brightness state.
 pub const brightness_persist_path = paths.levelPath("brightness", identity.storage_tag);
 /// Identifies persistent volume state.
@@ -68,7 +68,7 @@ pub const axp_test_path = "/customer/app/axp_test";
 pub const device_display_name: []const u8 = identity.display_name;
 
 /// Exposes the SigmaStar PLL clock controls.
-pub const cpu_clock = @import("flip_cpu_clock.zig");
+pub const cpu_clock = @import("cpu_clock.zig");
 
 /// Has nothing to start: every Flip button is on one input device.
 pub const input = struct {
@@ -111,7 +111,7 @@ pub fn enableSpeakerAmp() void {
 pub const ui_scale_setting_key = paths.uiScaleKey(identity.storage_tag);
 
 /// Re-exports the held-key query.
-pub const isKeyHeld = @import("linux_input/held_key.zig").isKeyHeld;
+pub const isKeyHeld = @import("../linux_input/held_key.zig").isKeyHeld;
 
 /// Reads the headphone jack line, returning true when a plug is present.
 /// Is empty: this device reads its battery through `axp_test_path`.
@@ -146,8 +146,8 @@ pub fn readHeadphonePlugged() ?bool {
     return buf[0] == '0';
 }
 
-const display = @import("display/display.zig");
-const flip_display_rotator = @import("flip/flip_display_rotator.zig");
+const display = @import("../display/display.zig");
+const flip_display_rotator = @import("flip_display_rotator.zig");
 
 /// Binds the display rotator to the MI GFX backend.
 const gfx_ops = struct {
@@ -207,6 +207,6 @@ fn fbPhysicalBase() ?u64 {
 }
 
 /// Has no analog sticks.
-pub const sticks = @import("common/no_sticks.zig");
+pub const sticks = @import("../common/no_sticks.zig");
 /// Has no shared screen: every display maps fbdev.
-pub const shared_screen = @import("common/no_shared_screen.zig");
+pub const shared_screen = @import("../common/no_shared_screen.zig");

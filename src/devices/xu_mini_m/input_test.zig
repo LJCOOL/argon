@@ -1,7 +1,7 @@
 const std = @import("std");
-const t = @import("linux_input/input_translate.zig");
-const merger = @import("linux_input/input_merger.zig");
-const layout = @import("xu_mini_m/input_layout.zig").layout;
+const t = @import("../linux_input/input_translate.zig");
+const merger = @import("../linux_input/input_merger.zig");
+const layout = @import("input_layout.zig").layout;
 
 const EV_SYN = 0;
 const EV_KEY = 1;
@@ -31,8 +31,8 @@ test "layout names the gamepad, volume keys and power key" {
     try std.testing.expect(layout.hat_inverted);
 }
 
-const uinput = @import("linux_input/uinput.zig");
-const xu = @import("xu_mini_m.zig");
+const uinput = @import("../linux_input/uinput.zig");
+const xu = @import("device.zig");
 
 test "inverted hat: +32767 is left and up, - is right and down" {
     var tr: t.Translator = t.Translator.init(layout);
@@ -176,7 +176,7 @@ test "merger succeeds on 5th lookup" {
     try std.testing.expectEqual(@as(u32, 400), slept_ms);
 }
 
-const sticks = @import("linux_input/sticks.zig");
+const sticks = @import("../linux_input/sticks.zig");
 const stick_layout = layout.sticks.?;
 const up = stick_layout.keys.left.up;
 const down = stick_layout.keys.left.down;

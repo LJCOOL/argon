@@ -1,7 +1,7 @@
 //! Checks that Brick frame slots never hand out a buffer that may still be on screen.
 
 const std = @import("std");
-const fs = @import("brick/frame_slots.zig");
+const fs = @import("frame_slots.zig");
 
 const ms = std.time.ns_per_ms;
 

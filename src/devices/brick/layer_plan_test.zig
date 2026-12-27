@@ -1,8 +1,8 @@
 //! Checks how the Brick maps runner frames onto display-engine layer positions.
 
 const std = @import("std");
-const lp = @import("brick/layer_plan.zig");
-const fr = @import("frame_request.zig");
+const lp = @import("layer_plan.zig");
+const fr = @import("../frame_request.zig");
 
 const limits: lp.Limits = .{ .screen_width = 1024, .screen_height = 768, .osd_rows = 468, .badge_width = 80, .badge_rows = 32 };
 

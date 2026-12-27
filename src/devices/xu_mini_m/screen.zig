@@ -1,7 +1,7 @@
 //! Describes the XU Mini M's screen to the shared framebuffer presenters.
 
 const display = @import("../display/display.zig");
-const xu = @import("../xu_mini_m.zig");
+const xu = @import("device.zig");
 
 /// Gives the logical screen width in pixels.
 pub const width: u32 = xu.config.screen_width;

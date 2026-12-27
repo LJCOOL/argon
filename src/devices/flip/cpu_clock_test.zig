@@ -1,5 +1,5 @@
 const std = @import("std");
-const clock = @import("flip_cpu_clock.zig");
+const clock = @import("cpu_clock.zig");
 
 test "only explicit DS requests from 1500 through 1800 MHz enable overclocking" {
     try std.testing.expectEqual(@as(?u32, 1500), clock.requested("dsperate", "1500"));

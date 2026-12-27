@@ -1,7 +1,7 @@
 //! Names the XU Mini M's input sources and the key codes its merged device emits.
 
 const translate = @import("../linux_input/input_translate.zig");
-const c = @import("../xu_mini_m.zig").config;
+const c = @import("device.zig").config;
 
 /// Lists the XU Mini M's evdev devices and the source each feeds.
 const sources = [_]translate.SourceName{

@@ -1,7 +1,7 @@
 //! Checks the A133 display-engine and ION bindings against the BSP layout on aarch64.
 
 const std = @import("std");
-const disp = @import("brick/disp.zig");
+const disp = @import("disp.zig");
 
 test "layer config layout matches the A133 BSP on aarch64" {
     try std.testing.expectEqual(224, @sizeOf(disp.LayerConfig2));

@@ -77,8 +77,6 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
 
     _ = addTest(b, test_step, optimize, .{ .root = "src/runner/video/ds_native_video.zig", .debug = true });
 
-    _ = addTest(b, test_step, optimize, .{ .root = "src/devices/flip_cpu_clock_test.zig", .debug = true });
-
     _ = addTest(b, test_step, optimize, .{ .root = "src/devices/panel_order_test.zig", .debug = true, .step = .{ "run-panel_order_tests", "Run the panel orientation mapping tests" } });
 
     const backend_imports = [_]std.Build.Module.Import{
@@ -87,31 +85,18 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
         .{ .name = "no_lights", .module = hostModule(b, optimize, .{ .root = "src/devices/common/no_lights.zig", .debug = true }) },
         .{ .name = "alsa_ctl", .module = hostModule(b, optimize, .{ .root = "src/devices/alsa/ctl.zig", .debug = true }) },
     };
-    _ = addTest(b, test_step, optimize, .{ .root = "src/devices/brick_test.zig", .debug = true, .imports = &.{.{ .name = "log", .module = test_log_mod }} });
 
-    _ = addTest(b, test_step, optimize, .{ .root = "src/devices/brick_input_test.zig", .debug = true });
-    _ = addTest(b, test_step, optimize, .{ .root = "src/devices/xu_mini_m_rotate_test.zig", .debug = true, .step = .{ "run-xu_mini_m_rotate_tests", "Run XU Mini M rotated blit host tests" } });
-    _ = addTest(b, test_step, optimize, .{ .root = "src/devices/xu_mini_m_test.zig", .debug = true, .imports = &.{.{ .name = "log", .module = test_log_mod }}, .step = .{ "run-xu_mini_m_tests", "Run XU Mini M device config host tests" } });
-    _ = addTest(b, test_step, optimize, .{ .root = "src/devices/xu_mini_m_backend_test.zig", .debug = true, .imports = &backend_imports, .step = .{ "run-xu_mini_m_backend_tests", "Run XU Mini M backend host tests" } });
-    _ = addTest(b, test_step, optimize, .{ .root = "src/devices/xu_mini_m_input_test.zig", .debug = true, .imports = &.{.{ .name = "log", .module = test_log_mod }}, .step = .{ "run-xu_mini_m_input_tests", "Run XU Mini M input host tests" } });
+    _ = addTest(b, test_step, optimize, .{ .root = "src/devices/display_rotate_test.zig", .debug = true, .step = .{ "run-display_rotate_tests", "Run the rotated blit host tests" } });
+    _ = addTest(b, test_step, optimize, .{ .root = "src/devices/xu_mini_m/backend_test.zig", .debug = true, .imports = &backend_imports, .step = .{ "run-xu_mini_m_backend_tests", "Run XU Mini M backend host tests" } });
 
     _ = addTest(b, test_step, optimize, .{ .root = "src/devices/common/level_store_test.zig", .debug = true, .step = .{ "run-level_store_tests", "Run the saved volume and brightness file tests" } });
     _ = addTest(b, test_step, optimize, .{ .root = "src/devices/linux_input_test.zig", .debug = true, .step = .{ "run-linux_input_tests", "Run the shared headphone jack and stick reader tests" } });
-    _ = addTest(b, test_step, optimize, .{ .root = "src/devices/brick_audio_test.zig", .debug = true });
+    _ = addTest(b, test_step, optimize, .{ .root = "src/devices/alsa_pcm_test.zig", .debug = true });
 
     const host_brick_disp_mod = hostModule(b, optimize, .{ .root = "src/devices/brick/disp.zig", .debug = true });
-    _ = addTest(b, test_step, optimize, .{ .root = "src/devices/brick_backend_test.zig", .debug = true, .imports = &(backend_imports ++ [_]std.Build.Module.Import{.{ .name = "brick_disp", .module = host_brick_disp_mod }}), .step = .{ "run-brick_backend_tests", "Run the Brick backend host tests" } });
+    _ = addTest(b, test_step, optimize, .{ .root = "src/devices/brick/backend_test.zig", .debug = true, .imports = &(backend_imports ++ [_]std.Build.Module.Import{.{ .name = "brick_disp", .module = host_brick_disp_mod }}), .step = .{ "run-brick_backend_tests", "Run the Brick backend host tests" } });
 
-    _ = addTest(b, test_step, optimize, .{ .root = "src/devices/brick_disp_test.zig", .debug = true });
-
-    _ = addTest(b, test_step, optimize, .{ .root = "src/devices/brick_frame_slots_test.zig", .debug = true });
-
-    _ = addTest(b, test_step, optimize, .{ .root = "src/devices/brick_layer_plan_test.zig", .debug = true });
-
-    _ = addTest(b, test_step, optimize, .{ .root = "src/devices/brick_compose_test.zig", .debug = true });
-    _ = addTest(b, test_step, optimize, .{ .root = "src/devices/brick_gles_test.zig", .debug = true, .step = .{ "run-brick_gles_tests", "Run the Brick EGL/GLES loader tests" } });
-    _ = addTest(b, test_step, optimize, .{ .root = "src/devices/brick_gles_outputs_test.zig", .debug = true, .step = .{ "run-brick_gles_outputs_tests", "Run the Brick GPU output rotation tests" } });
-    _ = addTest(b, test_step, optimize, .{ .root = "src/devices/brick_display_memory_test.zig", .debug = true, .imports = &.{ .{ .name = "brick_disp", .module = host_brick_disp_mod }, .{ .name = "log", .module = test_log_mod } }, .step = .{ "run-brick_display_memory_tests", "Run the Brick ION display-memory tests" } });
+    _ = addTest(b, test_step, optimize, .{ .root = "src/devices/brick/disp_test.zig", .debug = true });
 
     _ = addTest(b, test_step, optimize, .{ .root = "src/runner/audio/audio_periods_test.zig", .debug = true });
 
@@ -211,7 +196,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     modules.addUpdaterFsCompat(b, updater_fs_tests.compile.root_module);
 
     const host_display_effect_mod = hostModule(b, optimize, .{ .root = "src/ui/display_effect.zig" });
-    _ = addTest(b, test_step, optimize, .{ .root = "src/devices/brick_lcd_mask_test.zig", .debug = true, .imports = &.{.{ .name = "display_effect", .module = host_display_effect_mod }} });
+    _ = addTest(b, test_step, optimize, .{ .root = "src/devices/lcd_mask_test.zig", .debug = true, .imports = &.{.{ .name = "display_effect", .module = host_display_effect_mod }} });
 
     _ = addTest(b, test_step, optimize, .{
         .root = "src/ui/display_effect_test.zig",
@@ -282,18 +267,31 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     host_atlas_mod.addImport("z2d", host_z2d_mod);
 
     const host_fb_mod = hostModule(b, optimize, .{ .root = "src/platform/fb.zig" });
-    _ = addTest(b, test_step, optimize, .{ .root = "src/devices/contract_test.zig", .debug = true, .imports = &.{.{ .name = "fb", .module = host_fb_mod }}, .step = .{ "run-device_contract_tests", "Run the device contract and shared no-op tests" } });
-    _ = addTest(b, test_step, optimize, .{ .root = "src/devices/display_test.zig", .debug = true, .imports = &.{.{ .name = "fb", .module = host_fb_mod }}, .step = .{ "run-display_tests", "Run the framebuffer display owner tests" } });
-    _ = addTest(b, test_step, optimize, .{ .root = "src/devices/flip_display_rotator_test.zig", .debug = true, .imports = &.{.{ .name = "fb", .module = host_fb_mod }}, .step = .{ "run-flip_display_rotator_tests", "Run the Flip MI GFX display rotator tests" } });
-    _ = addTest(b, test_step, optimize, .{ .root = "src/devices/xu_mini_m_drm_screen_test.zig", .debug = true, .imports = &.{.{ .name = "fb", .module = host_fb_mod }}, .step = .{ "run-xu_mini_m_drm_screen_tests", "Run the XU Mini M DRM screen tests" } });
-    _ = addTest(b, test_step, optimize, .{ .root = "src/devices/xu_mini_m_rga_rotator_test.zig", .debug = true, .imports = &.{.{ .name = "fb", .module = host_fb_mod }}, .step = .{ "run-xu_mini_m_rga_rotator_tests", "Run the XU Mini M RGA rotator tests" } });
-    _ = addTest(b, test_step, optimize, .{ .root = "src/devices/brick_frame_presenter_test.zig", .debug = true, .libc = true, .imports = &.{
+    _ = addTest(b, test_step, optimize, .{ .root = "src/devices/flip_tests.zig", .debug = true, .imports = &.{.{ .name = "fb", .module = host_fb_mod }}, .step = .{ "run-flip_tests", "Run the Mini Flip host tests" } });
+    _ = addTest(b, test_step, optimize, .{ .root = "src/devices/brick_tests.zig", .debug = true, .libc = true, .imports = &.{
         .{ .name = "log", .module = test_log_mod },
         .{ .name = "display_effect", .module = host_display_effect_mod },
         .{ .name = "brick_disp", .module = host_brick_disp_mod },
         .{ .name = "fb", .module = host_fb_mod },
         .{ .name = "presenter_types", .module = host_presenter_types_mod },
-    } });
+    }, .step = .{ "run-brick_tests", "Run the Brick host tests" } });
+    _ = addTest(b, test_step, optimize, .{
+        .root = "src/devices/xu_mini_m_tests.zig",
+        .debug = true,
+        .libc = true,
+        .imports = &.{
+            // The real art_frame_plan pulls in the test device, which shares config.zig with these files.
+            .{ .name = "art_frame_plan", .module = hostModule(b, optimize, .{ .root = "src/devices/test_art_frame_plan.zig" }) },
+            .{ .name = "presenter_types", .module = host_presenter_types_mod },
+            .{ .name = "fb", .module = host_fb_mod },
+            .{ .name = "z2d", .module = host_z2d_mod },
+            .{ .name = "log", .module = test_log_mod },
+            .{ .name = "display_effect", .module = host_display_effect_mod },
+        },
+        .step = .{ "run-xu_mini_m_tests", "Run the XU Mini M host tests" },
+    });
+    _ = addTest(b, test_step, optimize, .{ .root = "src/devices/contract_test.zig", .debug = true, .imports = &.{ .{ .name = "fb", .module = host_fb_mod }, .{ .name = "log", .module = test_log_mod } }, .step = .{ "run-device_contract_tests", "Run the device contract and shared no-op tests" } });
+    _ = addTest(b, test_step, optimize, .{ .root = "src/devices/display_test.zig", .debug = true, .imports = &.{.{ .name = "fb", .module = host_fb_mod }}, .step = .{ "run-display_tests", "Run the framebuffer display owner tests" } });
 
     _ = addTest(b, test_step, optimize, .{
         .root = "src/platform/fb_test.zig",
@@ -1008,7 +1006,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     });
 
     host_flip_gfx_presenter_mod.addImport("art_frame_plan", host_art_frame_plan_mod);
-    _ = addTest(b, test_step, optimize, .{ .root = "src/devices/brick_gles_presenter_test.zig", .debug = true, .libc = true, .imports = &.{
+    _ = addTest(b, test_step, optimize, .{ .root = "src/devices/brick/gles_presenter_test.zig", .debug = true, .libc = true, .imports = &.{
         .{ .name = "art_frame_plan", .module = host_art_frame_plan_mod },
         .{ .name = "presenter_types", .module = host_presenter_types_mod },
         .{ .name = "fb", .module = host_fb_mod },
@@ -1016,16 +1014,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
         .{ .name = "brick_disp", .module = host_brick_disp_mod },
         .{ .name = "log", .module = test_log_mod },
     }, .step = .{ "run-brick_gles_presenter_tests", "Run the Brick GPU launcher presenter tests" } });
-    // The real art_frame_plan pulls in the test device, which shares config.zig with these files.
-    _ = addTest(b, test_step, optimize, .{ .root = "src/devices/xu_mini_m_presenter_test.zig", .debug = true, .libc = true, .imports = &.{
-        .{ .name = "art_frame_plan", .module = hostModule(b, optimize, .{ .root = "src/devices/test_art_frame_plan.zig" }) },
-        .{ .name = "presenter_types", .module = host_presenter_types_mod },
-        .{ .name = "fb", .module = host_fb_mod },
-        .{ .name = "z2d", .module = host_z2d_mod },
-        .{ .name = "log", .module = test_log_mod },
-        .{ .name = "display_effect", .module = host_display_effect_mod },
-    }, .step = .{ "run-xu_mini_m_presenter_tests", "Run XU Mini M CPU framebuffer presenter host tests" } });
-    _ = addTest(b, test_step, optimize, .{ .root = "src/devices/brick_gles_draw_test.zig", .debug = true, .imports = &.{.{ .name = "art_frame_plan", .module = host_art_frame_plan_mod }}, .step = .{ "run-brick_gles_draw_tests", "Run the Brick GPU draw-list tests" } });
+    _ = addTest(b, test_step, optimize, .{ .root = "src/devices/brick/gles_draw_test.zig", .debug = true, .imports = &.{.{ .name = "art_frame_plan", .module = host_art_frame_plan_mod }}, .step = .{ "run-brick_gles_draw_tests", "Run the Brick GPU draw-list tests" } });
     test_dev_mod.addImport("art_frame_plan", host_art_frame_plan_mod);
     test_dev_mod.addImport("fb", host_fb_mod);
     test_dev_mod.addImport("z2d", host_z2d_mod);

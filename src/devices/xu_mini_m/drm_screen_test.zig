@@ -3,8 +3,8 @@
 
 const std = @import("std");
 const fb_mod = @import("fb");
-const abi = @import("xu_mini_m/drm_abi.zig");
-const subject = @import("xu_mini_m/drm_screen.zig");
+const abi = @import("drm_abi.zig");
+const subject = @import("drm_screen.zig");
 
 const page_bytes: usize = 1228800;
 /// Backs the fake reservation with real memory, since open clears the pages.

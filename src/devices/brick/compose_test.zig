@@ -1,13 +1,13 @@
 //! Checks that the Brick rebuilds a layer plan's pixels on the CPU as the display engine shows them.
 
 const std = @import("std");
-const lp = @import("brick/layer_plan.zig");
-const compose = @import("brick/compose.zig");
+const lp = @import("layer_plan.zig");
+const compose = @import("compose.zig");
 
 const w = 16;
 const h = 8;
 
-fn rect(x: u32, y: u32, rw: u32, rh: u32) @import("frame_request.zig").Rect {
+fn rect(x: u32, y: u32, rw: u32, rh: u32) @import("../frame_request.zig").Rect {
     return .{ .x = x, .y = y, .width = rw, .height = rh };
 }
 
@@ -19,7 +19,7 @@ fn put(buf: []u8, stride_px: u32, x: u32, y: u32, value: u32) void {
     std.mem.writeInt(u32, buf[(y * stride_px + x) * 4 ..][0..4], value, .little);
 }
 
-fn layer(buffer: lp.BufferKind, bw: u32, bh: u32, crop: @import("frame_request.zig").Rect, screen: @import("frame_request.zig").Rect, per_pixel: bool) lp.Layer {
+fn layer(buffer: lp.BufferKind, bw: u32, bh: u32, crop: @import("../frame_request.zig").Rect, screen: @import("../frame_request.zig").Rect, per_pixel: bool) lp.Layer {
     return .{
         .buffer = buffer,
         .buffer_width = bw,

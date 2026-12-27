@@ -3,12 +3,12 @@
 const std = @import("std");
 const disp = @import("brick_disp");
 const fb = @import("fb");
-const contract = @import("contract.zig");
-const fr = @import("frame_request.zig");
-const presenter = @import("brick/brick_frame_presenter.zig");
-const de_session = @import("brick/de_session.zig");
-const layer_plan = @import("brick/layer_plan.zig");
-const frame_slots = @import("brick/frame_slots.zig");
+const contract = @import("../contract.zig");
+const fr = @import("../frame_request.zig");
+const presenter = @import("brick_frame_presenter.zig");
+const de_session = @import("de_session.zig");
+const layer_plan = @import("layer_plan.zig");
+const frame_slots = @import("frame_slots.zig");
 
 const Call = union(enum) {
     protect: bool,

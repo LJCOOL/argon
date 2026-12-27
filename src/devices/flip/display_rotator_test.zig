@@ -1,8 +1,8 @@
 //! Tests the Flip MI GFX display rotator against a recording fake blitter.
 
 const std = @import("std");
-const display = @import("display/display.zig");
-const subject = @import("flip/flip_display_rotator.zig");
+const display = @import("../display/display.zig");
+const subject = @import("flip_display_rotator.zig");
 
 const W: u32 = 752;
 const H: u32 = 560;
@@ -45,7 +45,7 @@ const Fake = struct {
     const gfx: subject.Gfx = .{ .isOpen = isOpen, .flush = flush, .blitRotate180 = blit, .waitFence = wait };
 };
 
-fn job(src: []const u32, dst: []u32, o: @import("config.zig").PanelOrientation, offset: usize) display.Copy {
+fn job(src: []const u32, dst: []u32, o: @import("../config.zig").PanelOrientation, offset: usize) display.Copy {
     return .{ .orientation = o, .src = src, .width = W, .height = H, .dst = dst, .dst_stride_px = W, .dst_offset_bytes = offset };
 }
 

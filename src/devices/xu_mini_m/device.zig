@@ -1,10 +1,10 @@
 //! Defines XU Mini M hardware paths.
 
-const Config = @import("config.zig");
-const paths = @import("paths.zig");
-const identity = @import("xu_mini_m/identity.zig");
+const Config = @import("../config.zig");
+const paths = @import("../paths.zig");
+const identity = @import("identity.zig");
 const linux = @import("std").os.linux;
-const evdev = @import("linux_input/evdev.zig");
+const evdev = @import("../linux_input/evdev.zig");
 
 /// Supplies the XU Mini M hardware configuration.
 pub const config = Config.DeviceConfig{
@@ -76,7 +76,7 @@ pub const axp_test_path = "";
 pub const device_display_name: []const u8 = identity.display_name;
 
 /// Exposes inert clock controls; the RK3326 has no SigmaStar PLL.
-pub const cpu_clock = @import("common/no_overclock.zig");
+pub const cpu_clock = @import("../common/no_overclock.zig");
 
 /// Does nothing: the backend routes the codec output (see `audio.writeMuteGpio`).
 pub fn enableSpeakerAmp() void {}
@@ -89,7 +89,7 @@ pub const suspend_state_path = "";
 pub const battery_status_path = "/sys/class/power_supply/battery/status";
 
 // The device tree inverts the detect pin, so the switch clears on insertion.
-const jack = @import("linux_input/jack.zig").Jack(evdev.SystemOps, .{ .name = "rockchip,rk817-codec Headphones", .inverted = true });
+const jack = @import("../linux_input/jack.zig").Jack(evdev.SystemOps, .{ .name = "rockchip,rk817-codec Headphones", .inverted = true });
 /// Reads the jack switch; null when the jack device or its switch state is unreadable.
 pub const readHeadphonePlugged = jack.read;
 
@@ -102,15 +102,15 @@ pub const volume_persist_path = paths.levelPath("volume", identity.storage_tag);
 pub const ui_scale_setting_key = paths.uiScaleKey(identity.storage_tag);
 
 /// Re-exports the held-key query.
-pub const isKeyHeld = @import("linux_input/held_key.zig").isKeyHeld;
+pub const isKeyHeld = @import("../linux_input/held_key.zig").isKeyHeld;
 
 /// Reads the analog sticks from the gamepad, which stays open until `close`.
-pub const sticks = @import("linux_input/stick_reader.zig").StickReader(evdev.SystemOps, input.xu_layout.layout);
+pub const sticks = @import("../linux_input/stick_reader.zig").StickReader(evdev.SystemOps, input.xu_layout.layout);
 
 /// Merges the XU Mini M input devices into one device at `config.input_device`.
 pub const input = struct {
-    const merger = @import("linux_input/input_merger.zig");
-    const xu_layout = @import("xu_mini_m/input_layout.zig");
+    const merger = @import("../linux_input/input_merger.zig");
+    const xu_layout = @import("input_layout.zig");
 
     /// Starts the merger with the XU Mini M's sources and key codes.
     pub fn start() error{InputUnavailable}!void {
@@ -118,16 +118,16 @@ pub const input = struct {
     }
 };
 
-const rga_rotator = @import("xu_mini_m/rga_rotator.zig");
+const rga_rotator = @import("rga_rotator.zig");
 /// Holds the process's RGA rotator; it opens `/dev/rga` on the first quarter-turn present.
 pub var display_rotator: rga_rotator.RgaRotator = .{};
 
 /// Returns the RGA quarter-turn rotator; it falls back to the CPU when `/dev/rga` is unusable.
-pub fn displayRotator() ?@import("display/display.zig").Rotator {
+pub fn displayRotator() ?@import("../display/display.zig").Rotator {
     return display_rotator.rotator();
 }
 
-const drm_screen = @import("xu_mini_m/drm_screen.zig");
+const drm_screen = @import("drm_screen.zig");
 const fb_mod = @import("fb");
 
 /// Tracks the process-wide DRM screen: opened on first use, never retried after a failure.
@@ -146,7 +146,7 @@ pub const shared_screen = struct {
 
     /// Returns the three-page DRM screen every display in this process shares, opening it on the first
     /// call; null when DRM is unavailable, in which case displays use fbdev as before.
-    pub fn current() ?@import("display/display.zig").Fb {
+    pub fn current() ?@import("../display/display.zig").Fb {
         switch (screen_state) {
             .active => return screen.fb(),
             .unavailable => return null,

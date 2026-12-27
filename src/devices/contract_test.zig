@@ -1,5 +1,8 @@
 const std = @import("std");
 const contract = @import("contract.zig");
+const flip = @import("flip/device.zig");
+const brick = @import("brick/device.zig");
+const xu = @import("xu_mini_m/device.zig");
 
 test "a misspelt member is reported" {
     const Device = struct {
@@ -16,4 +19,24 @@ test "no-op parts satisfy the contract" {
 
 test "no overclock never maps registers" {
     try std.testing.expectError(error.OpenFailed, @import("common/no_overclock.zig").mapRegisters());
+}
+
+test "every device exposes input start" {
+    inline for (.{ flip, brick, xu }) |dev| {
+        try std.testing.expect(@hasDecl(dev, "input"));
+        const ret = @typeInfo(@TypeOf(dev.input.start)).@"fn".return_type.?;
+        try std.testing.expectEqual(error{InputUnavailable}!void, ret);
+    }
+}
+
+test "saved settings keep their names on every device" {
+    inline for (.{
+        .{ flip, "brightness", "volume", "ui_scale" },
+        .{ brick, "brightness-brick", "volume-brick", "ui_scale_brick" },
+        .{ xu, "brightness-xu_mini_m", "volume-xu_mini_m", "ui_scale_xu_mini_m" },
+    }) |case| {
+        try std.testing.expectEqualStrings("/mnt/SDCARD/.data/" ++ case[1], case[0].brightness_persist_path);
+        try std.testing.expectEqualStrings("/mnt/SDCARD/.data/" ++ case[2], case[0].volume_persist_path);
+        try std.testing.expectEqualStrings(case[3], case[0].ui_scale_setting_key);
+    }
 }

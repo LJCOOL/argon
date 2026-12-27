@@ -181,7 +181,7 @@ pub const id: []const u8 = "flip";
 pub const profile_id: []const u8 = "armv7-neon-gnueabihf-glibc217";
 
 /// Exposes the CPU clock helpers for host tests.
-pub const cpu_clock = @import("flip_cpu_clock.zig");
+pub const cpu_clock = @import("flip/cpu_clock.zig");
 
 /// Has nothing to start: host tests read one simulated input device.
 pub const input = struct {

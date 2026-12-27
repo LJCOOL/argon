@@ -124,9 +124,9 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     argon_named_mod.addImport("device", device_mod);
 
     const backend_mod = appModule(b, target, optimize, .{ .root = switch (config.device) {
-        .flip => "src/devices/flip_backend.zig",
-        .brick => "src/devices/brick_backend.zig",
-        .xu_mini_m => "src/devices/xu_mini_m_backend.zig",
+        .flip => "src/devices/flip/backend.zig",
+        .brick => "src/devices/brick/backend.zig",
+        .xu_mini_m => "src/devices/xu_mini_m/backend.zig",
     }, .imports = &.{
         .{ .name = "device", .module = device_mod },
         .{ .name = "level_store", .module = appModule(b, target, optimize, .{ .root = "src/devices/common/level_store.zig" }) },

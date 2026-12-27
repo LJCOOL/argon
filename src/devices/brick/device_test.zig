@@ -1,5 +1,5 @@
 const std = @import("std");
-const brick = @import("brick.zig");
+const brick = @import("device.zig");
 
 test "brick config pins the spec values" {
     const c = brick.config;
@@ -41,26 +41,6 @@ test "brick config pins the spec values" {
     try std.testing.expectEqualStrings("aarch64-gnu-glibc217", brick.profile_id);
 }
 
-test "every device exposes input start" {
-    inline for (.{ brick, @import("flip.zig") }) |dev| {
-        try std.testing.expect(@hasDecl(dev, "input"));
-        const ret = @typeInfo(@TypeOf(dev.input.start)).@"fn".return_type.?;
-        try std.testing.expectEqual(error{InputUnavailable}!void, ret);
-    }
-}
-
 test "brick consumers read the merged input device" {
     try std.testing.expectEqualStrings("/tmp/argon-input", brick.config.input_device);
-}
-
-test "saved settings keep their names on every device" {
-    inline for (.{
-        .{ @import("flip.zig"), "brightness", "volume", "ui_scale" },
-        .{ brick, "brightness-brick", "volume-brick", "ui_scale_brick" },
-        .{ @import("xu_mini_m.zig"), "brightness-xu_mini_m", "volume-xu_mini_m", "ui_scale_xu_mini_m" },
-    }) |case| {
-        try std.testing.expectEqualStrings("/mnt/SDCARD/.data/" ++ case[1], case[0].brightness_persist_path);
-        try std.testing.expectEqualStrings("/mnt/SDCARD/.data/" ++ case[2], case[0].volume_persist_path);
-        try std.testing.expectEqualStrings(case[3], case[0].ui_scale_setting_key);
-    }
 }

@@ -1,5 +1,5 @@
 const std = @import("std");
-const xu = @import("xu_mini_m.zig");
+const xu = @import("device.zig");
 
 test "xu config matches spec" {
     const c = xu.config;

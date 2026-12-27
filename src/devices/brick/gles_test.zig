@@ -1,7 +1,7 @@
 //! Checks that the EGL/GLES symbol table loads whole or not at all.
 
 const std = @import("std");
-const gles = @import("brick/gles.zig");
+const gles = @import("gles.zig");
 
 /// Answers every name with a distinct pointer, except `missing`.
 const FakeOpener = struct {

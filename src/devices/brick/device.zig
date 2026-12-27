@@ -1,9 +1,9 @@
 //! Defines TrimUI Brick (TG3040) hardware paths.
 
-const Config = @import("config.zig");
-const evdev = @import("linux_input/evdev.zig");
-const paths = @import("paths.zig");
-const identity = @import("brick/identity.zig");
+const Config = @import("../config.zig");
+const evdev = @import("../linux_input/evdev.zig");
+const paths = @import("../paths.zig");
+const identity = @import("identity.zig");
 
 /// Supplies the TrimUI Brick hardware configuration.
 pub const config = Config.DeviceConfig{
@@ -64,7 +64,7 @@ pub const axp_test_path = "";
 pub const device_display_name: []const u8 = identity.display_name;
 
 /// Exposes inert clock controls; the Brick has no SigmaStar PLL.
-pub const cpu_clock = @import("common/no_overclock.zig");
+pub const cpu_clock = @import("../common/no_overclock.zig");
 
 /// Does nothing: the Brick speaker needs no amplifier enable.
 pub fn enableSpeakerAmp() void {}
@@ -76,7 +76,7 @@ pub const suspend_state_path = "/sys/power/state";
 /// Names the battery status file ("Charging", "Discharging", "Full", ...).
 pub const battery_status_path = "/sys/class/power_supply/axp2202-battery/status";
 
-const jack = @import("linux_input/jack.zig").Jack(evdev.SystemOps, .{ .name = "audiocodec sunxi Audio Jack", .inverted = false });
+const jack = @import("../linux_input/jack.zig").Jack(evdev.SystemOps, .{ .name = "audiocodec sunxi Audio Jack", .inverted = false });
 /// Reads the jack switch; null when the jack device or its switch state is unreadable.
 pub const readHeadphonePlugged = jack.read;
 
@@ -89,12 +89,12 @@ pub const volume_persist_path = paths.levelPath("volume", identity.storage_tag);
 pub const ui_scale_setting_key = paths.uiScaleKey(identity.storage_tag);
 
 /// Re-exports the held-key query.
-pub const isKeyHeld = @import("linux_input/held_key.zig").isKeyHeld;
+pub const isKeyHeld = @import("../linux_input/held_key.zig").isKeyHeld;
 
 /// Merges the Brick input devices into one device at `config.input_device`.
 pub const input = struct {
-    const merger = @import("linux_input/input_merger.zig");
-    const brick_layout = @import("brick/input_layout.zig");
+    const merger = @import("../linux_input/input_merger.zig");
+    const brick_layout = @import("input_layout.zig");
 
     /// Starts the merger with the Brick's sources and key codes.
     pub fn start() error{InputUnavailable}!void {
@@ -103,11 +103,11 @@ pub const input = struct {
 };
 
 /// Has no hardware rotator: the Brick panel is upright.
-pub fn displayRotator() ?@import("display/display.zig").Rotator {
+pub fn displayRotator() ?@import("../display/display.zig").Rotator {
     return null;
 }
 
 /// Has no analog sticks.
-pub const sticks = @import("common/no_sticks.zig");
+pub const sticks = @import("../common/no_sticks.zig");
 /// Has no shared screen: every display maps fbdev.
-pub const shared_screen = @import("common/no_shared_screen.zig");
+pub const shared_screen = @import("../common/no_shared_screen.zig");

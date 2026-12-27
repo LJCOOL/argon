@@ -1,7 +1,7 @@
 //! Names the Brick's input sources and the key codes its merged device emits.
 
 const translate = @import("../linux_input/input_translate.zig");
-const brick = @import("../brick.zig");
+const brick = @import("device.zig");
 
 const c = brick.config;
 

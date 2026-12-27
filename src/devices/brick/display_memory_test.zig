@@ -1,7 +1,7 @@
 //! Checks the Brick's ION-backed artwork memory against a fake ION backend.
 
 const std = @import("std");
-const dm = @import("brick/display_memory.zig");
+const dm = @import("display_memory.zig");
 
 var events: [8][]const u8 = undefined;
 var event_count: usize = 0;

@@ -3,7 +3,7 @@
 const std = @import("std");
 const plan_mod = @import("art_frame_plan");
 const art = plan_mod.TestAccess.art;
-const presenter_mod = @import("brick/brick_gles_presenter.zig");
+const presenter_mod = @import("brick_gles_presenter.zig");
 const fb = @import("fb");
 
 const Event = enum { open, render, fence, show, vblank, hide, destroy };
