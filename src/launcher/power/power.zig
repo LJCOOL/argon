@@ -5,7 +5,6 @@ const easing = @import("easing");
 const linux = std.os.linux;
 const builtin = @import("builtin");
 const device = @import("device");
-const fb_mod = @import("fb");
 const vol_brt = @import("vol_brt");
 const settings = @import("settings");
 
@@ -331,91 +330,21 @@ fn shutdownAnimationsEnabled() bool {
     return settings.parseAnimations(buf[0..@intCast(count)]);
 }
 
-/// Reports whether a presenter declares it puts its frame back into fb0 on a signal.
-const presenter_hands_back = @hasDecl(device, "Presenter") and @hasDecl(device.Presenter, "hand_back_signal") and
-    device.Presenter.hand_back_signal != null;
-
-/// Reports whether fb0 shows a page past the launcher's two, as a GPU presenter's transparent
-/// page does; only a presenter with a hand-back handler is ever signalled.
-fn handBackWanted(supported: bool, yoffset: u32, yres: u32) bool {
-    return supported and yres != 0 and yoffset >= 2 * yres;
-}
-
-/// Logs the kernel's enabled display-engine layers, for shutdown diagnostics.
-fn logDisplayLayers(when: []const u8) void {
-    const fd_raw = linux.open("/sys/class/disp/disp/attr/sys", .{ .ACCMODE = .RDONLY, .CLOEXEC = true }, 0);
-    if (@as(isize, @bitCast(fd_raw)) < 0) return;
-    const fd: i32 = @intCast(fd_raw);
-    defer _ = linux.close(fd);
-    var buf: [8192]u8 = undefined;
-    var len: usize = 0;
-    while (len < buf.len) {
-        const n: isize = @bitCast(linux.read(fd, buf[len..].ptr, buf.len - len));
-        if (n <= 0) break;
-        len += @intCast(n);
-    }
-    var lines = std.mem.splitScalar(u8, buf[0..len], '\n');
-    while (lines.next()) |line| {
-        if (std.mem.indexOf(u8, line, " enable ") == null) continue;
-        const text = std.mem.trim(u8, line, " \t");
-        daemonLogFmt("shutdown: layers {s}: {s}", .{ when, text[0..@min(text.len, 160)] });
-    }
-}
-
-/// Asks a launcher drawing through its own display layer to copy its frame into fb0 and switch
-/// the layer off, waiting up to 250 ms for fb0 to leave the transparent page.
-fn handBackDisplay(owner_pid: linux.pid_t) void {
-    if (comptime !presenter_hands_back) return;
-    // display-owner-exception: read-only yoffset poll for the presenter hand-back handshake; no mapping wanted in the daemon
-    const fd_raw = linux.open(device.config.fb_device, .{ .ACCMODE = .RDONLY, .CLOEXEC = true }, 0);
-    if (@as(isize, @bitCast(fd_raw)) < 0) return;
-    const fd: i32 = @intCast(fd_raw);
-    defer _ = linux.close(fd);
-    var vinfo: fb_mod.FbVarScreenInfo = undefined;
-    if (@as(isize, @bitCast(linux.ioctl(fd, fb_mod.FBIOGET_VSCREENINFO, @intFromPtr(&vinfo)))) < 0) {
-        daemonLog("shutdown: hand-back skipped, fb0 var unreadable");
-        return;
-    }
-    logDisplayLayers("before");
-    const wanted = handBackWanted(true, vinfo.yoffset, vinfo.yres);
-    daemonLogFmt("shutdown: fb0 yoffset={d} yres={d} yres_virtual={d} hand_back={}", .{ vinfo.yoffset, vinfo.yres, vinfo.yres_virtual, wanted });
-    if (!wanted) return;
-    const shown = vinfo.yoffset;
-    if (@as(isize, @bitCast(linux.kill(owner_pid, device.Presenter.hand_back_signal.?))) < 0) {
-        daemonLog("shutdown: hand-back signal failed");
-        return;
-    }
-    var waited_ms: u32 = 0;
-    while (waited_ms < 250) : (waited_ms += 5) {
-        const req: linux.timespec = .{ .sec = 0, .nsec = 5 * std.time.ns_per_ms };
-        _ = linux.nanosleep(&req, null);
-        if (@as(isize, @bitCast(linux.ioctl(fd, fb_mod.FBIOGET_VSCREENINFO, @intFromPtr(&vinfo)))) < 0) return;
-        if (vinfo.yoffset != shown) {
-            daemonLogFmt("shutdown: launcher handed back after {d} ms, fb0 yoffset={d}", .{ waited_ms + 5, vinfo.yoffset });
-            logDisplayLayers("after");
-            return;
-        }
-    }
-    daemonLog("shutdown: launcher did not hand back its display layer");
-    logDisplayLayers("after");
+/// Reports whether the daemon still has to play the power-off animation.
+fn daemonPlays(outcome: device.HandBack) bool {
+    return outcome != .animation_played;
 }
 
 /// Animates shutdown for owner and returns resume ownership to the caller.
 pub fn renderCrtShutdown(owner_pid: linux.pid_t) OwnerHold {
     anim_src_valid = false;
-    var owner_played = false;
-    if (@hasDecl(device, "awaitOwnerAnimation")) {
-        if (device.awaitOwnerAnimation(owner_pid)) |outcome| {
-            daemonLogFmt("shutdown: launcher screen {s}", .{outcome.name});
-            owner_played = outcome.played;
-        }
-    }
-    handBackDisplay(owner_pid);
+    const outcome = device.takeScreen(owner_pid, daemonLog);
+    daemonLogFmt("shutdown: launcher screen {s}", .{@tagName(outcome)});
     const stop_ret = linux.kill(owner_pid, linux.SIG.STOP);
     const stop_ret_i: isize = @bitCast(stop_ret);
     if (stop_ret_i < 0) return .{ .pid = owner_pid, .active = false };
     const hold = OwnerHold{ .pid = owner_pid, .active = true };
-    if (owner_played) return hold;
+    if (!daemonPlays(outcome)) return hold;
 
     var display = device.openDisplay() catch return hold;
     defer display.close();
@@ -629,7 +558,7 @@ const ModuleTestOwner = @This();
 /// Exposes required internals only to regression test builds.
 pub const TestAccess = if (@import("builtin").is_test) struct {
     /// Provides the original declaration for regression tests.
-    pub const handBackWanted = ModuleTestOwner.handBackWanted;
+    pub const daemonPlays = ModuleTestOwner.daemonPlays;
     /// Provides the original declaration for regression tests.
     pub const playShutdown = ModuleTestOwner.playShutdown;
     /// Provides the original declaration for regression tests.

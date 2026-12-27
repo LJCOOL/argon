@@ -258,8 +258,7 @@ pub const DrmScreen = struct {
     }
 };
 
-/// What asking the launcher for the panel came to, for the daemon's log.
-pub const HandBack = enum { not_held, handed_back, no_answer, failed };
+const HandBack = @import("../hand_back.zig").HandBack;
 
 /// Reaches the process holding the panel; host tests supply a fake.
 pub const Peer = struct {
@@ -280,12 +279,12 @@ pub fn askHandBack(ops: Ops, peer: Peer) HandBack {
     if (raw < 0) return .failed;
     const fd: i32 = @intCast(raw);
     defer ops.closeFn(ops.context, fd);
-    if (masterFree(ops, fd)) return .not_held;
+    if (masterFree(ops, fd)) return .not_needed;
     if (!peer.signalFn(peer.context)) return .failed;
     var waited_ms: u32 = 0;
     while (waited_ms < hand_back_timeout_ms) : (waited_ms += hand_back_poll_ms) {
         peer.sleepFn(peer.context, hand_back_poll_ms);
-        if (masterFree(ops, fd)) return .handed_back;
+        if (masterFree(ops, fd)) return .animation_played;
     }
     return .no_answer;
 }

@@ -128,6 +128,7 @@ pub fn displayRotator() ?@import("../display/display.zig").Rotator {
 }
 
 const drm_screen = @import("drm_screen.zig");
+const hand_back = @import("../hand_back.zig");
 const fb_mod = @import("fb");
 
 /// Tracks the process-wide DRM screen: opened on first use, never retried after a failure.
@@ -166,15 +167,14 @@ pub const shared_screen = struct {
         screen.close();
         screen_state = .unavailable;
     }
-};
 
-/// Runs in the power daemon: when `owner` holds the panel through DRM, waits for it to play the
-/// power-off animation and release the panel.
-pub fn requestScreenHandBack(owner: linux.pid_t) drm_screen.HandBack {
-    if (comptime @import("builtin").os.tag != .linux) return .not_held;
-    var target = owner;
-    return drm_screen.askHandBack(drm_screen.DrmScreen.systemOps(), .{ .context = &target, .signalFn = signalOwner, .sleepFn = sleepMs });
-}
+    /// Runs in the power daemon: when `owner` holds the panel through DRM, waits for it to play the
+    /// power-off animation and release the panel.
+    pub fn take(owner: linux.pid_t, _: hand_back.LogFn) hand_back.HandBack {
+        var target = owner;
+        return drm_screen.askHandBack(drm_screen.DrmScreen.systemOps(), .{ .context = &target, .signalFn = signalOwner, .sleepFn = sleepMs });
+    }
+};
 
 /// SIGUSR1 is the launcher's notification latch: it ends an idle input wait, so the frame loop polls
 /// the power worker and sees the power-off at once.

@@ -109,8 +109,15 @@ pub fn displayRotator() ?@import("../display/display.zig").Rotator {
 
 /// Has no analog sticks.
 pub const sticks = @import("../common/no_sticks.zig");
-/// Has no shared screen: every display maps fbdev.
-pub const shared_screen = @import("../common/no_shared_screen.zig");
+/// Maps fbdev in every display; only the launcher presenter has a layer of its own, which `take` asks back.
+pub const shared_screen = struct {
+    const none = @import("../common/no_shared_screen.zig");
+    pub const current = none.current;
+    pub const use = none.use;
+    pub const close = none.close;
+    /// Asks the launcher's GPU presenter to put its frame back into fb0.
+    pub const take = @import("hand_back.zig").take;
+};
 
 /// Selects the presenters, audio output and artwork memory.
 pub const outputs = @import("outputs.zig");

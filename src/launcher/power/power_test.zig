@@ -106,13 +106,10 @@ test "capture rejects output when command fails" {
     try std.testing.expectEqualStrings("ok", buf[0..n]);
 }
 
-test "shutdown asks the launcher for its frame only when fb0 shows a page past its two" {
-    const handBackWanted = subject.TestAccess.handBackWanted;
-    try std.testing.expect(handBackWanted(true, 2 * 768, 768));
-    try std.testing.expect(!handBackWanted(true, 768, 768));
-    try std.testing.expect(!handBackWanted(true, 0, 768));
-    // A presenter without a handler must never get the signal: its default action kills.
-    try std.testing.expect(!handBackWanted(false, 2 * 768, 768));
+test "the daemon animates unless the launcher already did" {
+    const daemonPlays = subject.TestAccess.daemonPlays;
+    inline for (.{ .not_needed, .frame_returned, .no_answer, .failed }) |outcome| try std.testing.expect(daemonPlays(outcome));
+    try std.testing.expect(!daemonPlays(.animation_played));
 }
 
 test "wake frame t runs from 1 to 0 over the duration" {

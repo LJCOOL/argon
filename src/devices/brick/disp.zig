@@ -3,6 +3,10 @@
 //! `sunxi_display2.h` on aarch64.
 
 const std = @import("std");
+
+/// Is the signal the power daemon sends the launcher to take the screen back. It lives here because
+/// the presenter and the daemon's side share only this module.
+pub const hand_back_signal = std.os.linux.SIG.USR2;
 const linux = std.os.linux;
 
 /// Holds the errno of the most recent failed ioctl or mmap, for the caller to log.

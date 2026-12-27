@@ -77,9 +77,6 @@ pub fn PresenterFor(comptime Gpu: type, comptime Mem: type) type {
         /// Reports bounded presenter jobs that were coalesced or failed.
         pub const Counters = PresenterCounters;
 
-        /// Is the signal that makes the presenter put its frame back into fb0, when it has one.
-        pub const hand_back_signal: ?linux.SIG = if (@hasDecl(Gpu, "hand_back_signal")) Gpu.hand_back_signal else null;
-
         const SlotState = enum { free, rendering, pending, in_flight };
         const Job = struct { slot: u1, plan: ?art_frame_plan.Plan, info: SubmitInfo };
         const OpenResult = enum { waiting, ok, failed };
@@ -567,9 +564,6 @@ pub const RealGpu = struct {
     /// Set once the shutdown daemon has taken the screen; every later `show` fails.
     handed_back: bool = false,
 
-    /// Is the signal the shutdown daemon sends to take the screen back.
-    pub const hand_back_signal: ?linux.SIG = linux.SIG.USR2;
-
     /// Captures the framebuffer the launcher set up; nothing is opened yet.
     pub fn create(params: GpuParams) RealGpu {
         return .{ .params = params };
@@ -1019,11 +1013,11 @@ pub const RealGpu = struct {
     fn installHandBack() void {
         // The worker thread never takes the signal; another thread runs the handler.
         var blocked = linux.sigemptyset();
-        linux.sigaddset(&blocked, linux.SIG.USR2);
+        linux.sigaddset(&blocked, disp.hand_back_signal);
         _ = linux.sigprocmask(linux.SIG.BLOCK, &blocked, null);
         if (hand_back_installed) return;
         const sa: linux.Sigaction = .{ .handler = .{ .handler = handBackHandler }, .mask = linux.sigemptyset(), .flags = linux.SA.RESTART };
-        if (@as(isize, @bitCast(linux.sigaction(linux.SIG.USR2, &sa, null))) >= 0) hand_back_installed = true;
+        if (@as(isize, @bitCast(linux.sigaction(disp.hand_back_signal, &sa, null))) >= 0) hand_back_installed = true;
     }
 
     fn handBackLocked(self: *RealGpu) void {

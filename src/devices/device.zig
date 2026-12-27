@@ -55,13 +55,14 @@ pub const useSharedScreen = _hw.shared_screen.use;
 /// Hands the panel back from the device's shared screen at process exit; no-op without one.
 pub const closeDisplayScreen = _hw.shared_screen.close;
 
-/// Runs in the power daemon: when `owner` holds the panel through a shared screen, waits for it to
-/// play the power-off animation there and release the panel. Null on devices without a shared screen.
-pub fn awaitOwnerAnimation(owner: @import("std").os.linux.pid_t) ?struct { name: []const u8, played: bool } {
-    if (comptime !@hasDecl(_hw, "requestScreenHandBack")) return null;
-    const outcome = _hw.requestScreenHandBack(owner);
-    return .{ .name = @tagName(outcome), .played = outcome == .handed_back };
+const hand_back = @import("hand_back.zig");
+/// Re-exports what asking the launcher for the screen came to.
+pub const HandBack = hand_back.HandBack;
+/// Runs in the power daemon at power-off: gets the screen, or a finished animation, from the launcher `owner`.
+pub fn takeScreen(owner: @import("std").os.linux.pid_t, log: hand_back.LogFn) HandBack {
+    return _hw.shared_screen.take(owner, log);
 }
+
 comptime {
     // Compile the display's device path on every target before its callers migrate to it.
     if (@import("builtin").os.tag == .linux) {

@@ -5,6 +5,7 @@ const std = @import("std");
 const fb_mod = @import("fb");
 const abi = @import("drm_abi.zig");
 const subject = @import("drm_screen.zig");
+const HandBack = @import("../hand_back.zig").HandBack;
 
 const page_bytes: usize = 1228800;
 /// Backs the fake reservation with real memory, since open clears the pages.
@@ -442,7 +443,7 @@ const FakePeer = struct {
 test "the daemon waits out the launcher's half-second animation" {
     var fake = FakeDrm{ .opened = true, .retake_rc = -22 };
     var launcher = FakePeer{ .drm = &fake, .release_after = 120 };
-    try std.testing.expectEqual(subject.HandBack.handed_back, subject.askHandBack(fake.ops(), launcher.peer()));
+    try std.testing.expectEqual(HandBack.animation_played, subject.askHandBack(fake.ops(), launcher.peer()));
     try std.testing.expectEqual(@as(u32, 1), launcher.signals);
     try std.testing.expectEqual(@as(u32, 120), launcher.waits);
     // The daemon must not keep master, or the launcher could not take the screen back.
@@ -453,7 +454,7 @@ test "the daemon waits out the launcher's half-second animation" {
 test "the daemon gives up on a launcher that keeps master" {
     var fake = FakeDrm{ .opened = true, .retake_rc = -22 };
     var launcher = FakePeer{ .drm = &fake, .release_after = null };
-    try std.testing.expectEqual(subject.HandBack.no_answer, subject.askHandBack(fake.ops(), launcher.peer()));
+    try std.testing.expectEqual(HandBack.no_answer, subject.askHandBack(fake.ops(), launcher.peer()));
     try std.testing.expectEqual(@as(u32, 300), launcher.waits);
     try std.testing.expect(!fake.open_fd);
 }
@@ -461,7 +462,7 @@ test "the daemon gives up on a launcher that keeps master" {
 test "a panel nobody holds is never asked for" {
     var fake = FakeDrm{ .opened = true };
     var launcher = FakePeer{ .drm = &fake, .release_after = null };
-    try std.testing.expectEqual(subject.HandBack.not_held, subject.askHandBack(fake.ops(), launcher.peer()));
+    try std.testing.expectEqual(HandBack.not_needed, subject.askHandBack(fake.ops(), launcher.peer()));
     try std.testing.expectEqual(@as(u32, 0), launcher.signals);
     try std.testing.expectEqual(@as(usize, 1), fake.countIoctl(abi.DRM_IOCTL_DROP_MASTER));
 }
@@ -469,9 +470,9 @@ test "a panel nobody holds is never asked for" {
 test "a failed open or signal reports failure" {
     var fake = FakeDrm{ .fail = .open };
     var launcher = FakePeer{ .drm = &fake, .release_after = null };
-    try std.testing.expectEqual(subject.HandBack.failed, subject.askHandBack(fake.ops(), launcher.peer()));
+    try std.testing.expectEqual(HandBack.failed, subject.askHandBack(fake.ops(), launcher.peer()));
     var held = FakeDrm{ .opened = true, .retake_rc = -22 };
     var gone = FakePeer{ .drm = &held, .release_after = null, .signal_ok = false };
-    try std.testing.expectEqual(subject.HandBack.failed, subject.askHandBack(held.ops(), gone.peer()));
+    try std.testing.expectEqual(HandBack.failed, subject.askHandBack(held.ops(), gone.peer()));
     try std.testing.expect(!held.open_fd);
 }

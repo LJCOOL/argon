@@ -14,7 +14,7 @@ pub const hardware = [_][]const u8{
 pub const sticks = [_][]const u8{ "read", "close" };
 
 /// Lists the members a device's `shared_screen` must declare.
-pub const shared_screen = [_][]const u8{ "current", "use", "close" };
+pub const shared_screen = [_][]const u8{ "current", "use", "close", "take" };
 
 /// Lists the members every `FramePresenter` must declare.
 pub const frame_presenter = [_][]const u8{

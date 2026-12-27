@@ -34,6 +34,14 @@ pub fn useSharedScreen() void {}
 /// Has no shared screen to hand back.
 pub fn closeDisplayScreen() void {}
 
+const hand_back = @import("hand_back.zig");
+/// Re-exports what asking the launcher for the screen came to.
+pub const HandBack = hand_back.HandBack;
+/// Never needs the launcher's help: host tests draw to the configured framebuffer.
+pub fn takeScreen(_: @import("std").os.linux.pid_t, _: hand_back.LogFn) HandBack {
+    return .not_needed;
+}
+
 /// Describes frames in device-neutral terms for the frame presenter.
 pub const frame_request = @import("frame_request.zig");
 

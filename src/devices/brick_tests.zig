@@ -2,6 +2,7 @@
 
 test {
     _ = @import("brick/device_test.zig");
+    _ = @import("brick/hand_back_test.zig");
     _ = @import("brick/input_test.zig");
     _ = @import("brick/layer_plan_test.zig");
     _ = @import("brick/compose_test.zig");
