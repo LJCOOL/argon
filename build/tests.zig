@@ -3,7 +3,7 @@
 const std = @import("std");
 const modules = @import("modules.zig");
 const test_module = @import("test_module.zig");
-const device_profiles = @import("device_profiles.zig");
+const devices = @import("devices.zig");
 
 /// Returns host artifacts needed by aggregate and package checks.
 pub const HostTests = struct {
@@ -1882,12 +1882,12 @@ fn addTest(b: *std.Build, test_step: *std.Build.Step, optimize: std.builtin.Opti
 
 /// Checks every copy of the profile names outside Zig against the device list.
 fn addDeviceRegistryTest(b: *std.Build, test_step: *std.Build.Step, optimize: std.builtin.OptimizeMode) void {
-    const devices = comptime std.enums.values(modules.Device);
-    var device_ids: [devices.len][]const u8 = undefined;
-    var profile_ids: [devices.len][]const u8 = undefined;
-    var start_scripts: [devices.len][]const u8 = undefined;
-    for (devices, 0..) |device, index| {
-        const profile = device_profiles.profileFor(device);
+    const all_devices = comptime std.enums.values(devices.Device);
+    var device_ids: [all_devices.len][]const u8 = undefined;
+    var profile_ids: [all_devices.len][]const u8 = undefined;
+    var start_scripts: [all_devices.len][]const u8 = undefined;
+    for (all_devices, 0..) |device, index| {
+        const profile = devices.profileFor(device);
         device_ids[index] = profile.device_id;
         profile_ids[index] = profile.id;
         start_scripts[index] = profile.start_script orelse "";

@@ -5,21 +5,21 @@ const modules = @import("build/modules.zig");
 const tests = @import("build/tests.zig");
 const boot = @import("build/boot.zig");
 const package = @import("build/package.zig");
-const device_profiles = @import("build/device_profiles.zig");
+const devices = @import("build/devices.zig");
 const brick_probe = @import("build/brick_probe.zig");
 const xu_boot = @import("build/xu_boot.zig");
 const savestate_roundtrip = @import("build/savestate_roundtrip.zig");
 
 /// Registers application builds, host checks, core commands, and release packaging.
 pub fn build(b: *std.Build) void {
-    const Device = modules.Device;
+    const Device = devices.Device;
     const device = b.option(Device, "device", "Target device") orelse .flip;
     const version = b.option([]const u8, "version", "Release version") orelse "0.0.0";
 
     const build_options = b.addOptions();
     build_options.addOption(Device, "device", device);
 
-    const profile = device_profiles.profileFor(device);
+    const profile = devices.profileFor(device);
     const target = b.resolveTargetQuery(profile.targetQuery());
 
     const optimize = b.standardOptimizeOption(.{});
@@ -55,7 +55,7 @@ pub fn build(b: *std.Build) void {
         }
         const release_options = b.addOptions();
         release_options.addOption(Device, "device", release_device);
-        const release_target = b.resolveTargetQuery(device_profiles.profileFor(release_device).targetQuery());
+        const release_target = b.resolveTargetQuery(devices.profileFor(release_device).targetQuery());
         var release_config = config;
         release_config.device = release_device;
         release_config.target = release_target;

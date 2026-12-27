@@ -19,10 +19,10 @@ Bump `-Dversion` on every package.
 
 ## Layout
 
-- `build.zig` is a thin coordinator; real logic is in `build/`: `modules.zig` (production module graph), `tests.zig` (host test graph), `package.zig`, `boot.zig`, `device_profiles.zig`.
+- `build.zig` is a thin coordinator; real logic is in `build/`: `modules.zig` (production module graph), `tests.zig` (host test graph), `package.zig`, `boot.zig`, `devices.zig` (each device's compile profile and private modules).
 - `src/launcher` is the frontend UI; `src/runner` hosts a libretro core (video, audio, savestates, in-game menu); `src/ui` is shared drawing/OSD; `src/shared` holds cross-process utilities; `src/updater` and `src/boot` are startup and update helpers.
-- `src/devices/` abstracts hardware. Code imports a `device` module that is `flip` on target and `test_device.zig`/`test_backend.zig`/`test_fb.zig` in tests. `TEMPLATE.zig` is the starting point for a new device.
-- Tests are `*_test.zig` beside their subject. They are **not** discovered automatically: each test file is wired into `build/tests.zig` with explicit simulated module imports. Register new test files there.
+- `src/devices/` abstracts hardware. `device.zig` selects one device folder (`flip/`, `brick/`, `xu_mini_m/`) and checks it against `contract.zig`; `common/`, `framebuffer/`, `linux_input/`, `alsa/` and `display/` are shared and never name a device. Code imports a `device` module, which is `test_device.zig`/`test_backend.zig`/`test_fb.zig` in tests.
+- Tests are `*_test.zig` beside their subject. They are **not** discovered automatically: each test file is wired into `build/tests.zig` with explicit simulated module imports. Register new test files there; a device's own tests go in its root, `src/devices/<id>_tests.zig`.
 - `bootstrap/` is the on-card shell supervisor, stock blocker and prebuilt kernel modules (tested by `bootstrap/*_test.*`).
 - `vendor/argon` is the public `argon` submodule (cores, system packages, themes). `vendor/libretro-common` and `vendor/stb` are third-party.
 
@@ -38,4 +38,5 @@ Read these when the task touches the area:
 - `docs/argon-bootstrap.md`: supervisor, card layout, packaging outputs, GitHub Actions.
 - `docs/early-boot.md`: kernel-module boot chain, deployment, update publication.
 - `docs/cores.md` and `vendor/argon/docs/cores.md`: core forks and bumping them.
+- `docs/adding-a-device.md`: device folders, the contract, shared parts and registration.
 - `docs/overlay-sets.md`: overlay filenames, locations and SD card overrides.

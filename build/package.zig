@@ -4,7 +4,7 @@ const std = @import("std");
 const modules = @import("modules.zig");
 const tests = @import("tests.zig");
 const test_module = @import("test_module.zig");
-const device_profiles = @import("device_profiles.zig");
+const devices = @import("devices.zig");
 
 /// Receives `make -C vendor/argon dist` output: cores/<profile>/, common/systems/ and Roms/.
 const argon_out = "zig-out/argon";
@@ -66,7 +66,7 @@ pub fn createTools(b: *std.Build, config: modules.Config) Tools {
 }
 
 /// Registers deployment, deterministic archives, and updater integration dependencies.
-pub fn register(b: *std.Build, config: modules.Config, releases: std.EnumArray(modules.Device, modules.Production), tools: Tools, host: tests.HostTests, xu_init: *std.Build.Step.Compile) void {
+pub fn register(b: *std.Build, config: modules.Config, releases: std.EnumArray(devices.Device, modules.Production), tools: Tools, host: tests.HostTests, xu_init: *std.Build.Step.Compile) void {
     const optimize = config.optimize;
     const version = config.version;
     const test_step = host.aggregate;
@@ -82,8 +82,8 @@ pub fn register(b: *std.Build, config: modules.Config, releases: std.EnumArray(m
     const loop_probe_step = b.step("loop-probe-dist", "Assemble the optional Mini Flip loop probe overlay");
     const common_dir = "dist/common";
     var profile_ids: []const u8 = "";
-    for (std.enums.values(modules.Device)) |device| {
-        profile_ids = b.fmt("{s}{s}{s}", .{ profile_ids, if (profile_ids.len == 0) "" else " ", device_profiles.profileFor(device).id });
+    for (std.enums.values(devices.Device)) |device| {
+        profile_ids = b.fmt("{s}{s}{s}", .{ profile_ids, if (profile_ids.len == 0) "" else " ", devices.profileFor(device).id });
     }
 
     const allow_unpushed_argon = b.option(bool, "allow-unpushed-argon", "Package a vendor/argon commit that is not on its remote (local testing only)") orelse false;
@@ -116,13 +116,13 @@ pub fn register(b: *std.Build, config: modules.Config, releases: std.EnumArray(m
             .optimize = optimize,
         }),
     });
-    const devices = std.enums.values(modules.Device);
+    const all_devices = std.enums.values(devices.Device);
     // Cores are copied into dist/ only after every profile's manifest agrees with the first.
     const manifests_checked = b.step("core-manifests-checked", "Compare every profile's core manifest");
-    const first_manifest = b.fmt(argon_out ++ "/cores/{s}/cores.manifest", .{device_profiles.profileFor(devices[0]).id});
-    for (devices[1..]) |device| {
+    const first_manifest = b.fmt(argon_out ++ "/cores/{s}/cores.manifest", .{devices.profileFor(all_devices[0]).id});
+    for (all_devices[1..]) |device| {
         const check_manifest = b.addRunArtifact(core_manifest);
-        check_manifest.addArgs(&.{ first_manifest, b.fmt(argon_out ++ "/cores/{s}/cores.manifest", .{device_profiles.profileFor(device).id}) });
+        check_manifest.addArgs(&.{ first_manifest, b.fmt(argon_out ++ "/cores/{s}/cores.manifest", .{devices.profileFor(device).id}) });
         if (allow_unpushed_argon) check_manifest.addArg("--allow-dirty");
         check_manifest.has_side_effects = true;
         check_manifest.step.dependOn(&make_dist.step);
@@ -130,9 +130,9 @@ pub fn register(b: *std.Build, config: modules.Config, releases: std.EnumArray(m
     }
 
     // Each device's binaries come from this build graph, never from a possibly stale zig-out/bin.
-    for (std.enums.values(modules.Device)) |device| {
+    for (std.enums.values(devices.Device)) |device| {
         const production = releases.get(device);
-        const id = device_profiles.profileFor(device).id;
+        const id = devices.profileFor(device).id;
         const profile_dir = b.fmt("dist/profiles/{s}", .{id});
         const mk_dirs = b.addSystemCommand(&.{ "mkdir", "-p", b.fmt("{s}/cores", .{profile_dir}), b.fmt("dist/boot/bootstrap/{s}", .{id}) });
         mk_dirs.step.dependOn(&preflight.step);

@@ -1,15 +1,12 @@
 //! Constructs application module graphs and shared build configuration.
 
 const std = @import("std");
-const device_profiles = @import("device_profiles.zig");
-
-/// Selects the supported device configuration.
-pub const Device = enum { flip, brick, xu_mini_m };
+const devices = @import("devices.zig");
 
 /// Supplies selected targets, options, and rendering dependencies.
 pub const Config = struct {
     /// Selects the configured device.
-    device: Device,
+    device: devices.Device,
     /// Supplies the ARM application target.
     target: std.Build.ResolvedTarget,
     /// Selects compiler optimisation.
@@ -81,8 +78,6 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
 
     const easing_mod = appModule(b, target, optimize, .{ .root = "src/shared/easing.zig" });
 
-    const flip_gfx_backend_mod = appModule(b, target, optimize, .{ .root = "src/devices/flip/flip_gfx_backend.zig", .libc = true });
-
     const font_mod = appModule(b, target, optimize, .{ .root = "src/ui/font.zig", .inherit = true });
     exe.root_module.addImport("font", font_mod);
 
@@ -115,28 +110,17 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     const device_mod = appModule(b, target, optimize, .{ .root = "src/devices/device.zig" });
     device_mod.addImport("build_options", build_options.createModule());
     device_mod.addImport("release_paths", appModule(b, target, optimize, .{ .root = "src/shared/release_paths.zig", .libc = true }));
-    flip_gfx_backend_mod.addImport("device", device_mod);
-    flip_gfx_backend_mod.addImport("log", log_mod);
     device_mod.addImport("log", log_mod);
     art_mod.addImport("device", device_mod);
     cover_pool_mod.addImport("device", device_mod);
-    device_mod.addImport("flip_gfx_backend", flip_gfx_backend_mod);
     argon_named_mod.addImport("device", device_mod);
 
-    const backend_mod = appModule(b, target, optimize, .{ .root = switch (config.device) {
-        .flip => "src/devices/flip/backend.zig",
-        .brick => "src/devices/brick/backend.zig",
-        .xu_mini_m => "src/devices/xu_mini_m/backend.zig",
-    }, .imports = &.{
+    const backend_mod = appModule(b, target, optimize, .{ .root = devices.backendRoot(b, config.device), .imports = &.{
         .{ .name = "device", .module = device_mod },
         .{ .name = "level_store", .module = appModule(b, target, optimize, .{ .root = "src/devices/common/level_store.zig" }) },
         .{ .name = "no_lights", .module = appModule(b, target, optimize, .{ .root = "src/devices/common/no_lights.zig" }) },
         .{ .name = "alsa_ctl", .module = appModule(b, target, optimize, .{ .root = "src/devices/alsa/ctl.zig" }) },
     } });
-    // One module for disp.zig, shared by the backend and the Brick presenter.
-    const brick_disp_mod = appModule(b, target, optimize, .{ .root = "src/devices/brick/disp.zig" });
-    if (config.device == .brick) backend_mod.addImport("brick_disp", brick_disp_mod);
-
     const theme_mod = appModule(b, target, optimize, .{
         .root = "src/ui/theme.zig",
         .inherit = true,
@@ -357,10 +341,6 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
 
     const updater_device_mod = appModule(b, target, optimize, .{ .root = "src/devices/device.zig" });
     updater_device_mod.addImport("log", log_mod);
-    const updater_flip_gfx_backend_mod = appModule(b, target, optimize, .{ .root = "src/devices/flip/flip_gfx_backend.zig", .libc = true });
-    updater_flip_gfx_backend_mod.addImport("device", updater_device_mod);
-    updater_flip_gfx_backend_mod.addImport("log", log_mod);
-    updater_device_mod.addImport("flip_gfx_backend", updater_flip_gfx_backend_mod);
     updater_device_mod.addImport("build_options", build_options.createModule());
     updater_device_mod.addImport("release_paths", appModule(b, target, optimize, .{ .root = "src/shared/release_paths.zig", .libc = true }));
 
@@ -375,6 +355,15 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
 
     const updater_fb_mod = appModule(b, target, optimize, .{ .root = "src/platform/fb.zig" });
     updater_device_mod.addImport("fb", updater_fb_mod);
+    devices.wire(config.device, .{
+        .b = b,
+        .target = target,
+        .optimize = optimize,
+        .device = updater_device_mod,
+        .log = log_mod,
+        .fb = updater_fb_mod,
+        .launcher = null,
+    });
 
     const updater_ui_mod = appModule(b, target, optimize, .{
         .root = "src/updater/ui.zig",
@@ -396,20 +385,12 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     updater_exe.root_module.addImport("updater_ui", updater_ui_mod);
 
     const fb_mod = appModule(b, target, optimize, .{ .root = "src/platform/fb.zig" });
-    if (config.device == .brick) {
-        // The Brick frame presenter lives in the device module and reads ARGON_DE_LAYERS.
-        device_mod.link_libc = true;
-        device_mod.addImport("brick_disp", brick_disp_mod);
-        device_mod.addImport("display_effect", display_effect_mod);
-        device_mod.addImport("fb", fb_mod);
-    }
-    // The XU frame presenter blends the LCD mask itself.
-    if (config.device == .xu_mini_m) device_mod.addImport("display_effect", display_effect_mod);
     exe.root_module.addImport("fb", fb_mod);
-    // A device without its own outputs selects the inert host outputs, which draw through these.
+    // Imports any device's presenters may use; `devices.wire` adds the private ones.
     device_mod.addImport("fb", fb_mod);
     device_mod.addImport("z2d", z2d_mod);
     device_mod.addImport("presenter_types", presenter_types_mod);
+    device_mod.addImport("display_effect", display_effect_mod);
     device_mod.addImport("art_frame_plan", art_frame_plan_mod);
 
     const power_mod = appModule(b, target, optimize, .{
@@ -421,20 +402,6 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
             .{ .name = "backend", .module = test_backend_mod },
         },
     });
-
-    const flip_gfx_presenter_mod = appModule(b, target, optimize, .{
-        .root = "src/devices/flip/flip_gfx_presenter.zig",
-        .libc = true,
-        .imports = &.{
-            .{ .name = "device", .module = device_mod },
-            .{ .name = "fb", .module = fb_mod },
-            .{ .name = "flip_gfx_backend", .module = flip_gfx_backend_mod },
-            .{ .name = "art_frame_plan", .module = art_frame_plan_mod },
-            .{ .name = "z2d", .module = z2d_mod },
-            .{ .name = "presenter_types", .module = presenter_types_mod },
-        },
-    });
-    device_mod.addImport("flip_gfx_presenter", flip_gfx_presenter_mod);
 
     const core_frame_mod = appModule(b, target, optimize, .{ .root = "src/shared/core_frame.zig" });
 
@@ -465,26 +432,23 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
     runner_mod.addImport("archive_file", archive_file_mod);
 
     runner_mod.addImport("backend", backend_mod);
-    const flip_gfx_mod = appModule(b, target, optimize, .{
-        .root = "src/devices/flip/flip_gfx.zig",
-        .libc = true,
-        .imports = &.{
-            .{ .name = "flip_gfx_queue", .module = appModule(b, target, optimize, .{ .root = "src/devices/flip/flip_gfx_queue.zig" }) },
-            .{ .name = "source_lease", .module = appModule(b, target, optimize, .{ .root = "src/runner/rom/source_lease.zig" }) },
-            .{ .name = "display_effect", .module = display_effect_mod },
-            .{ .name = "flip_gfx_backend", .module = flip_gfx_backend_mod },
-            .{ .name = "device", .module = device_mod },
-            .{ .name = "fb", .module = fb_mod },
+    const audio_periods_mod = appModule(b, target, optimize, .{ .root = "src/runner/audio/audio_periods.zig" });
+    devices.wire(config.device, .{
+        .b = b,
+        .target = target,
+        .optimize = optimize,
+        .device = device_mod,
+        .log = log_mod,
+        .fb = fb_mod,
+        .launcher = .{
+            .backend = backend_mod,
+            .z2d = z2d_mod,
+            .art_frame_plan = art_frame_plan_mod,
+            .display_effect = display_effect_mod,
+            .presenter_types = presenter_types_mod,
+            .audio_periods = audio_periods_mod,
         },
     });
-    flip_gfx_mod.addImport("log", log_mod);
-    flip_gfx_mod.addImport("presenter_types", presenter_types_mod);
-    device_mod.addImport("flip_gfx", flip_gfx_mod);
-    const audio_periods_mod = appModule(b, target, optimize, .{ .root = "src/runner/audio/audio_periods.zig" });
-    const flip_ao_mod = appModule(b, target, optimize, .{ .root = "src/devices/flip/flip_ao.zig", .libc = true });
-    flip_ao_mod.addImport("audio_periods", audio_periods_mod);
-    flip_ao_mod.addImport("log", log_mod);
-    device_mod.addImport("flip_ao", flip_ao_mod);
     runner_mod.addImport("audio_periods", audio_periods_mod);
 
     runner_mod.addImport("build_options", build_options.createModule());
@@ -492,7 +456,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
 
     const scale_flags = std.mem.concat(b.allocator, []const u8, &.{
         &.{"-std=c11"},
-        device_profiles.profileFor(config.device).simd_cflags,
+        devices.profileFor(config.device).simd_cflags,
         &.{"-O3"},
     }) catch @panic("OOM");
 
@@ -517,7 +481,6 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
 
     exe.root_module.addImport("device", device_mod);
 
-    flip_gfx_presenter_mod.addImport("log", log_mod);
     exe.root_module.addImport("log", log_mod);
     browse_mod.addImport("log", log_mod);
 
@@ -963,7 +926,7 @@ pub fn createProduction(b: *std.Build, config: Config) Production {
 }
 
 /// Describes one application module and its direct imports.
-const ModuleSpec = struct {
+pub const ModuleSpec = struct {
     /// Module root path relative to the repository.
     root: []const u8,
     /// Names the imports available when the module is created.
@@ -975,7 +938,7 @@ const ModuleSpec = struct {
 };
 
 /// Creates a module with the shared target and optimisation unless the spec inherits them.
-fn appModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, spec: ModuleSpec) *std.Build.Module {
+pub fn appModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, spec: ModuleSpec) *std.Build.Module {
     return b.createModule(.{
         .root_source_file = b.path(spec.root),
         .target = if (spec.inherit) null else target,
