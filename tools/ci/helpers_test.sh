@@ -76,8 +76,9 @@ case "$2" in
     test)
         [ "$*" = 'build test package-tests runtime-image-tests early-only-tests early-helper-tests early-overlay-tests xu-boot-tests' ] || exit 99
         exit "${CHECK_STATUS:-0}" ;;
-    -Ddevice=xu_mini_m)
-        [ "$*" = 'build -Ddevice=xu_mini_m -Doptimize=ReleaseFast' ] || exit 99
+    -Ddevice=*)
+        [ "$*" = "build $2 -Doptimize=ReleaseFast" ] || exit 99
+        printf '%s\n' "${2#-Ddevice=}" >> "$DEVICES_BUILT"
         exit 0 ;;
     clean)
         touch "$CLEAN_MARKER"
@@ -96,10 +97,11 @@ touch "$BOOTSTRAP_MARKER"
 exit "${BOOTSTRAP_STATUS:-0}"
 STUB
 export PATH="$fixture/bin:$PATH"
-export CLEAN_MARKER="$fixture/cleaned" BOOTSTRAP_MARKER="$fixture/bootstrap-ran"
+export CLEAN_MARKER="$fixture/cleaned" BOOTSTRAP_MARKER="$fixture/bootstrap-ran" DEVICES_BUILT="$fixture/devices-built"
 cd "$fixture"
 sh "$ci_dir/check.sh"
 [ ! -f "$CLEAN_MARKER" ] && [ -f "$BOOTSTRAP_MARKER" ]
+[ "$(cat "$DEVICES_BUILT")" = "$(printf 'flip\nbrick\nxu_mini_m')" ] || { echo 'check.sh did not build every device' >&2; exit 1; }
 for scenario in check bootstrap; do
     rm -f "$CLEAN_MARKER" "$BOOTSTRAP_MARKER"
     CHECK_STATUS=0 BOOTSTRAP_STATUS=0
