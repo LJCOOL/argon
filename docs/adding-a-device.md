@@ -8,20 +8,23 @@ A device is one folder under `src/devices/` plus a few registration lines. Its f
    - `identity.zig`: id, release profile, display name and storage tag. No imports.
    - `device.zig`: every member listed in `contract.hardware`.
    - `outputs.zig`: the launcher presenter, runner frame presenter, audio sink and artwork memory.
-   - `backend.zig`: brightness, volume, mute routing and lights.
+   - `backend.zig`: `brightness`, `volume`, `audio` (mute routing) and `lights`. See `xu_mini_m/backend.zig` for the members.
    - `device_test.zig` and tests for any new hardware code.
 2. Register it:
    - one line in the switch in `src/devices/device.zig`
-   - in `build/devices.zig`: the `Device` enum, the identity list, a compile profile, and private modules in `wire`
-   - its name in the device loop in `tools/ci/check.sh`
+   - in `build/devices.zig`: the `Device` enum, the identity list, a compile profile with its `start_script`, and private modules in `wire`
+   - its name in the device loop in `tools/ci/check.sh` and the expected list in `tools/ci/helpers_test.sh`
 3. Create the test root `src/devices/<id>_tests.zig` and register it, and `<id>/backend_test.zig`, in `build/tests.zig`.
-4. Add the profile name to the copies that cannot import Zig. `zig build run-device_registry_tests` names each one missed:
+4. Add the profile name to the copies that cannot import Zig. `zig build run-device_registry_tests` names each one missed, but checks a start script only when the profile sets `start_script`:
    - `bootstrap/devices.toml`, `bootstrap/argon-supervisor` and the device's start script
    - `tools/release_layout.zig`
    - `tools/ci/verify_bundle.py` and `tools/ci/dist_layout_test.sh`
-5. Write the boot hook, and add any extra files it ships to `build/package.zig` and `tools/release_layout.zig`.
+5. Add the profile to the cores in `vendor/argon`, which no test here checks. Push `vendor/argon` first, then commit its new pointer:
+   - `cores/common.mk`: `PROFILES_ALL` and the `CORE_TARGET_`, `SIMD_CFLAGS_` and `CPU_CFLAG_` values, equal to those in `build/devices.zig`
+   - `cores/Makefile`: `<core>_ARGS_<profile>` for each core that needs its own
+6. Write the boot hook, and add any extra files it ships to `build/package.zig` and `tools/release_layout.zig`.
 
-A missing member stops the build with its name. The contract is `src/devices/contract.zig`.
+A missing member stops the build with its name. `src/devices/contract.zig` lists the members of `device.zig` and `outputs.zig`. It does not cover `backend.zig`, which the compiler checks where `src/shared/vol_brt.zig`, `src/shared/lights.zig` and `src/runner/audio/audio_ctl.zig` use it.
 
 ## Shared parts
 

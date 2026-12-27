@@ -90,7 +90,7 @@ pub const AudioSink = _outputs.AudioSink;
 /// Selects the display-memory allocator for artwork.
 pub const DisplayMemory = _outputs.DisplayMemory;
 
-/// Names everything a device must provide; the launcher checks its outputs in full with `requireAll`.
+/// Names what a device's `device.zig` and `outputs.zig` must provide; the launcher checks its outputs in full with `requireAll`.
 pub const contract = @import("contract.zig");
 comptime {
     contract.require("hardware", _hw, &contract.hardware);

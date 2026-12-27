@@ -1,4 +1,5 @@
-//! Names everything a device must provide. A device without a feature names the no-op from `common/`.
+//! Names what a device's `device.zig` and `outputs.zig` must provide. A device without a feature names the no-op from `common/`.
+//! `backend.zig` is a separate module and is not listed here; the compiler checks it where shared code uses it.
 
 /// Lists the members every device file must declare.
 pub const hardware = [_][]const u8{
