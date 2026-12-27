@@ -210,3 +210,6 @@ fn fbPhysicalBase() ?u64 {
 pub const sticks = @import("../common/no_sticks.zig");
 /// Has no shared screen: every display maps fbdev.
 pub const shared_screen = @import("../common/no_shared_screen.zig");
+
+/// Selects the presenters, audio output and artwork memory.
+pub const outputs = @import("outputs.zig");

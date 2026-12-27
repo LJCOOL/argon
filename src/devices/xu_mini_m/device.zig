@@ -203,3 +203,6 @@ fn clearFbdev() void {
     @memset(bytes[0..fixed.smem_len], 0);
     _ = linux.munmap(bytes, fixed.smem_len);
 }
+
+/// Selects the presenters, audio output and artwork memory.
+pub const outputs = @import("outputs.zig");

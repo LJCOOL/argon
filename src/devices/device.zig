@@ -13,12 +13,14 @@ pub const StickKeys = ConfigType.StickKeys;
 /// Re-exports both sticks' scaled positions.
 pub const StickPositions = ConfigType.StickPositions;
 
-/// Selects values for the active target.
-pub const config: DeviceConfig = switch (build_ops.device) {
-    .flip => @import("flip/device.zig").config,
-    .brick => @import("brick/device.zig").config,
-    .xu_mini_m => @import("xu_mini_m/device.zig").config,
+/// Selects the device. This is the only device switch under `src/`; Zig needs literal import paths.
+const _hw = switch (build_ops.device) {
+    .flip => @import("flip/device.zig"),
+    .brick => @import("brick/device.zig"),
+    .xu_mini_m => @import("xu_mini_m/device.zig"),
 };
+/// Re-exports the device's screen, keys and optional hardware.
+pub const config: DeviceConfig = _hw.config;
 
 /// Re-exports the panel orientation enumeration.
 pub const PanelOrientation = ConfigType.PanelOrientation;
@@ -71,13 +73,7 @@ comptime {
 /// Describes frames in device-neutral terms for the frame presenter.
 pub const frame_request = @import("frame_request.zig");
 
-const _outputs = switch (build_ops.device) {
-    .flip => @import("flip/outputs.zig"),
-    // ALSA audio and display-engine runner frames; the launcher draws through the CPU fallback.
-    .brick => @import("brick/outputs.zig"),
-    // CPU framebuffer presenters that rotate into the quarter-turned panel, and ALSA audio.
-    .xu_mini_m => @import("xu_mini_m/outputs.zig"),
-};
+const _outputs = _hw.outputs;
 /// Selects the launcher frame presenter for the build.
 pub const Presenter = _outputs.Presenter;
 /// Selects the presenter frame-submission descriptor.
@@ -152,11 +148,6 @@ pub const last_autosave_path = _paths.last_autosave_path;
 /// Re-exports the recents persistence path.
 pub const recents_path = _paths.recents_path;
 
-const _hw = switch (build_ops.device) {
-    .flip => @import("flip/device.zig"),
-    .brick => @import("brick/device.zig"),
-    .xu_mini_m => @import("xu_mini_m/device.zig"),
-};
 /// Identifies the device this build is for.
 pub const id = _hw.id;
 /// Re-exports the release profile this build belongs to.

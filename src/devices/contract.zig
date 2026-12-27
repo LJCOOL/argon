@@ -7,7 +7,7 @@ pub const hardware = [_][]const u8{
     "enableSpeakerAmp",     "readHeadphonePlugged", "isKeyHeld",               "displayRotator",
     "hall_sensor_sysfs",    "alsa_card_dir",        "axp_test_path",           "battery_capacity_path",
     "battery_status_path",  "suspend_state_path",   "brightness_persist_path", "volume_persist_path",
-    "ui_scale_setting_key",
+    "ui_scale_setting_key", "outputs",
 };
 
 /// Lists the members a device's `sticks` must declare.
