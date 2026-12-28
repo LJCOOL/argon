@@ -6,7 +6,7 @@ const tests = @import("tests.zig");
 const test_module = @import("test_module.zig");
 const devices = @import("devices.zig");
 
-/// Receives `make -C vendor/argon dist` output: cores/<profile>/, common/systems/ and Roms/.
+/// Receives `make dist` output: cores/<profile>/, common/systems/ and Roms/.
 const argon_out = "zig-out/argon";
 
 /// Returns the host package generator and its installation step.
@@ -86,26 +86,15 @@ pub fn register(b: *std.Build, config: modules.Config, releases: std.EnumArray(d
         profile_ids = b.fmt("{s}{s}{s}", .{ profile_ids, if (profile_ids.len == 0) "" else " ", devices.profileFor(device).id });
     }
 
-    const allow_unpushed_argon = b.option(bool, "allow-unpushed-argon", "Package a vendor/argon commit that is not on its remote (local testing only)") orelse false;
+    const allow_dirty_cores = b.option(bool, "allow-dirty-cores", "Package cores built from uncommitted sources (local testing only)") orelse false;
     const argon_systems = argon_out ++ "/common/systems";
 
-    const argon_clean = "test -z \"$(git -C vendor/argon status --porcelain --ignore-submodules=dirty)\"" ++
-        " || { echo 'vendor/argon has uncommitted changes; commit them to argon first' >&2; exit 1; }";
-    const argon_pushed = " && test -n \"$(git -C vendor/argon branch -r --contains HEAD)\"" ++
-        " || { echo 'vendor/argon HEAD is not pushed; push it or pass -Dallow-unpushed-argon' >&2; exit 1; }";
-    const preflight = b.addSystemCommand(&.{
-        "sh",                                                                              "-c",
-        b.fmt("{s}{s}", .{ argon_clean, if (allow_unpushed_argon) "" else argon_pushed }),
-    });
-    assembly_step.dependOn(&preflight.step);
-
-    // argon's Makefile owns core builds (including DSperate's DS_* options) and the Roms layout.
+    // The Makefile owns core builds (including DSperate's DS_* options) and the Roms layout.
     const make_dist = b.addSystemCommand(&.{
         "sh", "-c",
-        b.fmt("rm -rf " ++ argon_systems ++ " " ++ argon_out ++ "/Roms && make -C vendor/argon dist PROFILES=\"{s}\"" ++
+        b.fmt("rm -rf " ++ argon_systems ++ " " ++ argon_out ++ "/Roms && make dist PROFILES=\"{s}\"" ++
             " OUT=\"$(pwd)/" ++ argon_out ++ "\"", .{profile_ids}),
     });
-    make_dist.step.dependOn(&preflight.step);
 
     // Every profile's cores must come from the same committed sources, so a savestate moves between devices.
     const core_manifest = b.addExecutable(.{
@@ -123,7 +112,7 @@ pub fn register(b: *std.Build, config: modules.Config, releases: std.EnumArray(d
     for (all_devices[1..]) |device| {
         const check_manifest = b.addRunArtifact(core_manifest);
         check_manifest.addArgs(&.{ first_manifest, b.fmt(argon_out ++ "/cores/{s}/cores.manifest", .{devices.profileFor(device).id}) });
-        if (allow_unpushed_argon) check_manifest.addArg("--allow-dirty");
+        if (allow_dirty_cores) check_manifest.addArg("--allow-dirty");
         check_manifest.has_side_effects = true;
         check_manifest.step.dependOn(&make_dist.step);
         manifests_checked.dependOn(&check_manifest.step);
@@ -135,7 +124,6 @@ pub fn register(b: *std.Build, config: modules.Config, releases: std.EnumArray(d
         const id = devices.profileFor(device).id;
         const profile_dir = b.fmt("dist/profiles/{s}", .{id});
         const mk_dirs = b.addSystemCommand(&.{ "mkdir", "-p", b.fmt("{s}/cores", .{profile_dir}), b.fmt("dist/boot/bootstrap/{s}", .{id}) });
-        mk_dirs.step.dependOn(&preflight.step);
         for ([_]struct { *std.Build.Step.Compile, []const u8 }{
             .{ production.launcher, b.fmt("{s}/argon", .{profile_dir}) },
             .{ production.updater, b.fmt("{s}/argon-update", .{profile_dir}) },
@@ -149,7 +137,7 @@ pub fn register(b: *std.Build, config: modules.Config, releases: std.EnumArray(d
         }
         const cp_cores = b.addSystemCommand(&.{
             "sh", "-c",
-            b.fmt("rm -f {0s}/cores/*_libretro.so && for core in $(sed -n 's/^CORES := //p' vendor/argon/cores/Makefile); do" ++
+            b.fmt("rm -f {0s}/cores/*_libretro.so && for core in $(sed -n 's/^CORES := //p' cores/Makefile); do" ++
                 " cp -p " ++ argon_out ++ "/cores/{1s}/${{core}}_libretro.so {0s}/cores/ || exit 1; done", .{ profile_dir, id }),
         });
         cp_cores.step.dependOn(&mk_dirs.step);
@@ -159,7 +147,6 @@ pub fn register(b: *std.Build, config: modules.Config, releases: std.EnumArray(d
     }
 
     const cp_hook = b.addSystemCommand(&.{ "sh", "-c", "mkdir -p dist/System/starts && install -m 0755 bootstrap/argon-brick-hook dist/System/starts/00-argon.sh" });
-    cp_hook.step.dependOn(&preflight.step);
     assembly_step.dependOn(&cp_hook.step);
 
     // XU Mini M boot files and the stock Ports installer; inert on Flip and Brick cards.
@@ -171,15 +158,13 @@ pub fn register(b: *std.Build, config: modules.Config, releases: std.EnumArray(d
             " && install -m 0755 'bootstrap/xu/Install Argon.sh' 'dist/ports/Install Argon.sh'",
     });
     cp_xu.addFileArg(xu_init.getEmittedBin());
-    cp_xu.step.dependOn(&preflight.step);
     assembly_step.dependOn(&cp_xu.step);
 
     const mk_themes_dir = b.addSystemCommand(&.{
         "sh", "-c", "mkdir -p " ++ common_dir ++ "/system",
     });
-    mk_themes_dir.step.dependOn(&preflight.step);
     const cp_themes = b.addSystemCommand(&.{
-        "sh", "-c", "cp -p vendor/argon/themes.toml " ++ common_dir ++ "/system/themes.toml",
+        "sh", "-c", "cp -p themes.toml " ++ common_dir ++ "/system/themes.toml",
     });
     cp_themes.step.dependOn(&mk_themes_dir.step);
     assembly_step.dependOn(&cp_themes.step);
@@ -190,25 +175,15 @@ pub fn register(b: *std.Build, config: modules.Config, releases: std.EnumArray(d
     cp_systems.step.dependOn(&make_dist.step);
     assembly_step.dependOn(&cp_systems.step);
 
-    // Each core's own license travels with the binaries, plus a pointer to the exact source.
-    const cp_licenses = b.addSystemCommand(&.{
-        "sh", "-c",
-        "set -e; licenses=" ++ common_dir ++ "/licenses; rm -rf \"$licenses\"; mkdir -p \"$licenses/argon\";" ++
-            " cp -p vendor/argon/LICENSE \"$licenses/argon/\";" ++
-            " for dir in vendor/argon/cores/*/; do name=$(basename \"$dir\"); mkdir -p \"$licenses/$name\";" ++
-            " find \"$dir\" -maxdepth 1 -type f \\( -iname 'copying*' -o -iname 'licen[cs]e*' -o -iname copyright \\) -exec cp -p {} \"$licenses/$name/\" \\; ;" ++
-            " done;" ++
-            " if [ -d vendor/argon/cores/parallel_n64 ]; then cp -p vendor/argon/cores/parallel_n64/mupen64plus-core/LICENSES \"$licenses/parallel_n64/\"; fi;" ++
-            " cp -p vendor/argon/cores/libretro-common/include/libretro.h \"$licenses/libretro-common/\";" ++
-            " for dir in \"$licenses\"/*/; do test -n \"$(ls \"$dir\")\" || { echo \"no license found for $dir\" >&2; exit 1; }; done;" ++
-            " echo \"Source: https://github.com/LJCOOL/argon/tree/$(git -C vendor/argon rev-parse HEAD)\" > \"$licenses/SOURCE.txt\"",
-    });
+    // Every license travels with the binaries, plus a pointer to the exact source.
+    const cp_licenses = b.addSystemCommand(&.{ "sh", "tools/stage_licenses.sh", common_dir ++ "/licenses" });
+    if (allow_dirty_cores) cp_licenses.addArg("--dirty");
+    cp_licenses.has_side_effects = true;
     cp_licenses.step.dependOn(&mk_themes_dir.step);
     cp_licenses.step.dependOn(&make_dist.step);
     assembly_step.dependOn(&cp_licenses.step);
 
     const mk_tmp_update = b.addSystemCommand(&.{ "mkdir", "-p", "dist/boot" });
-    mk_tmp_update.step.dependOn(&preflight.step);
 
     const module_dir = b.option([]const u8, "deployment-module-dir", "Verified deployment module artifacts") orelse "bootstrap/early-module/artifacts";
     const stage_boot = b.addSystemCommand(&.{
@@ -238,7 +213,6 @@ pub fn register(b: *std.Build, config: modules.Config, releases: std.EnumArray(d
     const cp_devices = b.addSystemCommand(&.{
         "sh", "-c", "cp -p bootstrap/devices.toml dist/devices.toml",
     });
-    cp_devices.step.dependOn(&preflight.step);
     assembly_step.dependOn(&cp_devices.step);
 
     const run_image = b.addRunArtifact(package_exe);

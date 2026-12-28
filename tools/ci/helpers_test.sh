@@ -88,7 +88,7 @@ esac
 STUB
 chmod +x "$fixture/bin/zig"
 mkdir -p "$fixture/tools/ci" "$fixture/tools/record" "$fixture/bootstrap/xu"
-for script in tools/ci/display_owner_check.sh bootstrap/brick_hook_test.sh bootstrap/xu_start_test.sh bootstrap/xu_hook_test.sh bootstrap/xu_install_test.sh tools/record/make_webp_test.sh; do
+for script in tools/ci/display_owner_check.sh bootstrap/brick_hook_test.sh bootstrap/xu_start_test.sh bootstrap/xu_hook_test.sh bootstrap/xu_install_test.sh tools/record/make_webp_test.sh tools/stage_licenses_test.sh; do
     printf '#!/bin/sh\nexit 0\n' > "$fixture/$script"
 done
 cat > "$fixture/bootstrap/updater_test.sh" <<'STUB'

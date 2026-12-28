@@ -1,4 +1,4 @@
-//! Compares the per-profile core manifests that `vendor/argon/cores` writes, so a
+//! Compares the per-profile core manifests that `cores` writes, so a
 //! package never ships cores built from different sources on different devices.
 //!
 //!   argon-core-manifest <manifest A> <manifest B> [--allow-dirty]

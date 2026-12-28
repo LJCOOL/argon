@@ -1,16 +1,16 @@
 #!/bin/sh
-# Checks a built dist/ against the systems and cores in vendor/argon.
+# Checks a built dist/ against the systems and cores in this repository.
 set -eu
 
 root=$(cd "$(dirname "$0")/../.." && pwd)
 dist=$root/dist
-argon=$root/vendor/argon
+argon=$root
 profiles="armv7-neon-gnueabihf-glibc217 aarch64-gnu-glibc217 aarch64-a35-gnu-glibc217"
 status=0
 
 fail() { echo "FAIL: $*"; status=1; }
 
-[ -n "$(ls -d "$argon"/systems/*.system 2>/dev/null)" ] || fail "no systems in vendor/argon/systems"
+[ -n "$(ls -d "$argon"/systems/*.system 2>/dev/null)" ] || fail "no systems in systems/"
 for system in "$argon"/systems/*.system; do
     tag=$(basename "$system")
     [ -f "$dist/common/systems/$tag/system.toml" ] || fail "missing common/systems/$tag/system.toml"
