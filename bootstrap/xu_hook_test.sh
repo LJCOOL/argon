@@ -12,11 +12,11 @@ absent() { ! grep -F -- "$1" "$2" > /dev/null || fail "$1 unexpectedly in $2"; }
 
 # $1 name, $2 1 when the device node exists, $3 mount stub mode: card, plain, fail
 prepare() {
-    unset NOINIT NOEXEC NOSTART UMOUNTFAIL APPEAR CHECKRC
+    unset NOINIT NOEXEC NOSTART UMOUNTFAIL APPEAR CHECKRC WHOLESLEEP NOUSLEEP
     CARD=$TMP/$1
     EVENTS=$CARD/events
     mkdir -p "$CARD/bin" "$CARD/root/dev"
-    : > "$EVENTS"; : > "$CARD/sleeps"
+    : > "$EVENTS"; : > "$CARD/sleeps"; : > "$CARD/usleeps"
     [ "$2" = 1 ] && : > "$CARD/root/dev/mmcblk1p1"
     cat > "$CARD/bin/mount" <<STUB
 #!/bin/sh
@@ -43,12 +43,21 @@ exit 0
 STUB
     cat > "$CARD/bin/sleep" <<STUB
 #!/bin/sh
-echo x >> "$CARD/sleeps"
+# WHOLESLEEP: a BusyBox built without fractional sleep, as in the stock initramfs.
+if [ -n "\$WHOLESLEEP" ]; then
+    case "\$1" in *.*) echo "sleep: invalid number '\$1'" >&2; exit 1 ;; esac
+fi
+echo "\$1" >> "$CARD/sleeps"
 n=\$(wc -l < "$CARD/sleeps" | tr -d ' ')
 [ -n "\$APPEAR" ] && [ "\$n" -ge "\$APPEAR" ] && : > "$CARD/root/dev/mmcblk1p1"
 exit 0
 STUB
-    chmod +x "$CARD/bin/mount" "$CARD/bin/umount" "$CARD/bin/sleep"
+    cat > "$CARD/bin/usleep" <<STUB
+#!/bin/sh
+[ -z "\$NOUSLEEP" ] || { echo "usleep: not found" >&2; exit 127; }
+echo "\$1" >> "$CARD/usleeps"
+STUB
+    chmod +x "$CARD/bin/mount" "$CARD/bin/umount" "$CARD/bin/sleep" "$CARD/bin/usleep"
 }
 
 run_hook() {
@@ -116,6 +125,28 @@ APPEAR=5 CHECKRC=0 run_hook
 contains "init --hook" "$EVENTS"
 absent stock-continues "$CARD/out"
 [ "$(wc -l < "$CARD/sleeps" | tr -d ' ')" = 5 ] || fail "expected 5 polls"
+
+# without fractional sleep the wait still lasts two seconds and prints nothing
+prepare usleep 0 card
+export WHOLESLEEP=1
+run_hook
+absent "invalid number" "$CARD/out"
+[ "$(grep -c '^50000$' "$CARD/usleeps")" = 40 ] || fail "expected 40 usleep polls"
+[ ! -s "$CARD/sleeps" ] || fail "whole-second sleep used although usleep works"
+absent mount "$EVENTS"; returned
+
+prepare wholesleep 0 card
+export WHOLESLEEP=1 NOUSLEEP=1
+run_hook
+absent "invalid number" "$CARD/out"; absent "not found" "$CARD/out"
+[ "$(grep -c '^1$' "$CARD/sleeps")" = 2 ] || fail "expected 2 one-second polls"
+absent mount "$EVENTS"; returned
+
+prepare wholelate 0 card
+export WHOLESLEEP=1 NOUSLEEP=1
+APPEAR=1 CHECKRC=0 run_hook
+contains "init --hook" "$EVENTS"
+absent stock-continues "$CARD/out"
 
 # the test seam is ignored without a prefix: production tests with -b
 prepare noprefix 1 card
