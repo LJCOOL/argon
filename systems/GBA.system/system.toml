@@ -3,3 +3,6 @@ core = "gpSP"
 extensions = [".gba", ".zip"]
 display_effect = "lcd"
 aspect_ratio = "3:2"
+
+[display.640x480]
+overscale = true
