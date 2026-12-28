@@ -11,9 +11,8 @@ Argon is a frontend for handheld retro gaming devices.
 
 ![Argon](docs/videos/hero.webp)
 
-This repository holds
-Argon's system packages, their libretro cores and build scripts, and the
-theme list.
+This repository holds the launcher, the core runner, the updater and boot
+files, the system packages with their libretro cores, and the theme list.
 
 Argon takes its name from the noble gas. Its full outer electron shell leaves it
 with almost nothing to react with, so it stays stable by nature. Stability is the aim here too. The Argon themes take their colours from argon's emission spectrum. Excited argon glows violet-blue and red.
@@ -73,12 +72,29 @@ with almost nothing to react with, so it stays stable by nature. Stability is th
 
 ## Building
 
-Install [Zig](https://ziglang.org/) 0.16 and GNU make, then:
+Requirements:
+
+- [Zig](https://ziglang.org/) 0.16
+- GNU make
+- Python 3
+- [SquashFS tools](https://github.com/plougher/squashfs-tools) 4.7.5
 
 ```sh
-git clone https://github.com/LJCOOL/argon.git
+git clone --recurse-submodules https://github.com/LJCOOL/argon.git
 cd argon
-make init        # check out the core sources
+zig build test                                       # host tests
+zig build -Doptimize=ReleaseFast -Ddevice=<id>       # launcher and updater for one device
+sh tools/ci/package.sh vX.Y.Z                        # installer files for every device, in dist/
+```
+
+Device ids are `flip` (default), `brick` and `xu_mini_m`. The first package
+build compiles every core for every device and takes several minutes.
+
+### Systems and cores only
+
+These need only Zig and GNU make:
+
+```sh
 make             # build every system into out/Systems
 make GBA         # build one system
 make dist        # out/Systems and out/Roms, ready to copy to the SD card
@@ -172,7 +188,8 @@ Argon loads standard libretro cores. Its one extension is documented in
 ## Contributing
 
 Bug reports are welcome as [GitHub issues](https://github.com/LJCOOL/argon/issues).
-Pull requests that add systems or themes are welcome.
+Pull requests are welcome. Contributions are accepted under this repository's
+license.
 
 ## AI disclosure
 
@@ -197,15 +214,32 @@ examples of high-quality handheld experiences.
 
 ## Licenses
 
-This repository's own files (Makefiles, system and theme files, scripts and
-docs) are under the [MIT license](LICENSE). Each core keeps its own license:
+Argon's own files are under the [GNU GPL, version 3](LICENSE), with an
+[exception](LICENSE-EXCEPTION.md) that allows loading libretro cores under any
+license. Releases up to v1.2.1 stay under the MIT license.
+
+Each core keeps its own license:
 
 | Core | Systems | License | Source |
 |------|---------|---------|--------|
-| Gambatte | GB | GPL-2.0 | [libretro/gambatte-libretro](https://github.com/libretro/gambatte-libretro) |
+| Gambatte | GB | GPL-2.0-only | [LJCOOL/gambatte-libretro](https://github.com/LJCOOL/gambatte-libretro) |
 | gpSP | GBA | GPL-2.0 | [libretro/gpsp](https://github.com/libretro/gpsp) |
 | FCEUmm | NES | GPL-2.0 | [LJCOOL/libretro-fceumm](https://github.com/LJCOOL/libretro-fceumm) |
 | Supafaust | SNES | GPL-2.0 | [LJCOOL/supafaust](https://github.com/LJCOOL/supafaust) |
 | PicoDrive | MD, SMS, GG | PicoDrive license, **non-commercial** | [libretro/picodrive](https://github.com/libretro/picodrive) |
-| PCSX ReARMed | PS1 | GPL-2.0 | [notaz/pcsx_rearmed](https://github.com/notaz/pcsx_rearmed) |
+| PCSX ReARMed | PS1 | GPL-2.0 | [LJCOOL/pcsx_rearmed](https://github.com/LJCOOL/pcsx_rearmed) |
 | libretro-common | all | MIT | [libretro/libretro-common](https://github.com/libretro/libretro-common) |
+
+Other third-party parts:
+
+| Part | License |
+|------|---------|
+| [z2d](https://github.com/vancluever/z2d) | MPL-2.0 |
+| [stb](https://github.com/nothings/stb) | MIT or public domain |
+| Exo 2, Iosevka | OFL-1.1 |
+| Roboto | Apache-2.0 |
+| [Kernel modules](https://github.com/LJCOOL/argon-miyoo-modules) | GPL |
+| Flip clock code, adapted from the Miyoo SDL port | zlib |
+
+Every release carries the core, font, z2d and stb texts under `licenses/` in its
+runtime image. The zlib notice is in the source file.

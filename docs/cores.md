@@ -6,11 +6,22 @@ Builds apply nothing, so submodules stay clean.
 
 | Submodule | Fork | Upstream |
 |---|---|---|
+| `cores/gambatte` | `LJCOOL/gambatte-libretro` | `libretro/gambatte-libretro` (`master`) |
 | `cores/fceumm` | `LJCOOL/libretro-fceumm` | `libretro/libretro-fceumm` (`master`) |
 | `cores/pcsx_rearmed` | `LJCOOL/pcsx_rearmed` | `notaz/pcsx_rearmed` (`master`) |
 | `cores/beetle_supafaust` | `LJCOOL/supafaust` | `libretro/supafaust` (`master`) |
 
 Unpatched cores track upstream directly.
+
+## Building
+
+`zig build dist` and `zig build package` build every core for every device by
+running `make dist` into `zig-out/argon`. `make cores` builds the cores alone.
+DSperate's ThinLTO and PGO settings are the `DS_*` make variables.
+
+Packaging refuses cores built from uncommitted sources.
+`-Dallow-dirty-cores` lifts that for local testing, and the bundle's
+`licenses/SOURCE.txt` then says `with uncommitted changes`.
 
 ## One-time setup per submodule
 

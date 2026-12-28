@@ -21,10 +21,12 @@ All Argon startup machinery lives in `/boot`; `.tmp_update` contains only the st
 Install SquashFS tools 4.7.5 and put `mksquashfs` and `unsquashfs` on PATH. Build the ARM launcher, then assemble the distribution and archive:
 
 ```sh
-zig build package -Doptimize=ReleaseFast -Dversion=1.2.3
+sh tools/ci/package.sh v1.2.3
 ```
 
-`zig build dist` builds the launcher and helper for every device, runs `make -C vendor/argon dist` for both profiles into `zig-out/argon` to build cores, system metadata and the `Roms/<system>` layout, stages runtime files and creates `dist/runtime.sqfs`. Staged binaries come from the build graph, never from `zig-out/bin`. Both commands validate launcher/core compatibility before image creation. `zig build package` creates `dist/argon.zip`, `dist/argon-seed.zip`, and `dist/argon-release.json`. The image uses SquashFS 4.0 with gzip, root ownership, fixed timestamps, and no extended attributes.
+`zig build dist` builds the launcher and helper for every device, runs `make dist` for every profile into `zig-out/argon` to build cores, system metadata and the `Roms/<system>` layout, stages runtime files and creates `dist/runtime.sqfs`. Staged binaries come from the build graph, never from `zig-out/bin`. Both commands validate launcher/core compatibility before image creation. `zig build package` creates `dist/argon.zip`, `dist/argon-seed.zip`, and `dist/argon-release.json`. The image uses SquashFS 4.0 with gzip, root ownership, fixed timestamps, and no extended attributes.
+
+`licenses/SOURCE.txt` in the image names the commit the bundle was built from, and adds `with uncommitted changes` when the tree or a core differed from it. `tools/ci/dist_layout_test.sh` rejects such a bundle.
 
 Extract `dist/argon-seed.zip` into the card root, then copy `dist/argon.zip` to `/argon.zip`. The seed installs the thirteen bootstrap files in format 4 publication order: the Flip helper `boot/bootstrap/armv7-neon-gnueabihf-glibc217/argon-update`, the Brick helper `boot/bootstrap/aarch64-gnu-glibc217/argon-update`, the XU helper `boot/bootstrap/aarch64-a35-gnu-glibc217/argon-update`, `boot/argon-supervisor`, `boot/argon-early-start`, the four XU Mini M files `boot/argon-xu-init`, `boot/argon-xu-start`, `boot/xu/post-sysroot.sh` and `ports/Install Argon.sh`, then `boot/00-argon-miyoo-loop.ko`, `.tmp_update/runtime.sh`, `System/starts/00-argon.sh` and `boot/10-argon-early.ko`. The XU files are inert on Flip and Brick cards. It adds empty `Bios/` and `Roms/<system>/` folders for every system. Modules and `boot/xu/post-sysroot.sh` are 0644 and everything else 0755; preserve those modes. No seed or archive ever contains `.tmp_update/updater`.
 
@@ -32,9 +34,9 @@ The format 4 archive (`minimum_updater = "1.1.0"`, `profiles = ["armv7-neon-gnue
 
 ## GitHub Actions
 
-Pull requests and branch pushes run the host, package, runtime-image, and bootstrap checks. Pushing a version tag such as `v1.2.3` runs `tools/ci/check.sh`, then `tools/ci/package.sh`, which validates the tag, builds the launcher, packages the three installer assets and verifies the bundle. Tags accept three unsigned decimal components and an optional uppercase beta suffix, such as `v1.2.3B1`. Hosted beta releases are marked as prereleases.
+Pull requests and branch pushes run the host, package, runtime-image, and bootstrap checks. Pushing a version tag such as `v1.2.3` runs `tools/ci/package.sh`, which validates the tag, builds the launcher, packages the three installer assets and verifies the bundle. The workflow then checks that the bundle matches the tagged commit. Tags accept three unsigned decimal components and an optional uppercase beta suffix, such as `v1.2.3B1`. Hosted beta releases are marked as prereleases.
 
-The workflows install Zig 0.16.0 and SquashFS tools 4.7.5 from verified upstream archives. Build and check jobs have read-only repository permission. After checks and packaging succeed, a separate job creates a GitHub Release in the public `LJCOOL/argon` repository with individually downloadable `argon.zip`, `argon-seed.zip`, and `argon-release.json` assets. The release tag points at the `vendor/argon` commit the package was built from. Publishing uses the `ARGON_RELEASE_TOKEN` secret, a fine-grained token with Contents read and write access to `LJCOOL/argon` only. An existing release causes publication to fail rather than replace its assets.
+The workflows install Zig 0.16.0 and SquashFS tools 4.7.5 from verified upstream archives. Build and check jobs have read-only repository permission. After packaging succeeds, a separate job creates a GitHub Release for the tag in this repository with individually downloadable `argon.zip`, `argon-seed.zip`, and `argon-release.json` assets. Only that job has write access, through the workflow's built-in token. An existing release causes publication to fail rather than replace its assets.
 
 Both scripts run locally: `sh tools/ci/check.sh`, then `sh tools/ci/package.sh v1.2.3`, which leaves the three files in `dist/`. Only the workflow uploads the artifact and publishes the release. To exercise the workflows themselves, push a branch or tag.
 

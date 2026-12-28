@@ -1,4 +1,4 @@
-# Device profiles. Values mirror argon-core's build/devices.zig.
+# Device profiles. Values mirror build/devices.zig.
 
 PROFILES_ALL := armv7-neon-gnueabihf-glibc217 aarch64-gnu-glibc217 aarch64-a35-gnu-glibc217
 

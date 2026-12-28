@@ -19,7 +19,7 @@ A device is one folder under `src/devices/` plus a few registration lines. Its f
    - `bootstrap/devices.toml`, `bootstrap/argon-supervisor` and the device's start script
    - `tools/release_layout.zig`
    - `tools/ci/verify_bundle.py` and `tools/ci/dist_layout_test.sh`
-5. Add the profile to the cores in `vendor/argon`, which no test here checks. Push `vendor/argon` first, then commit its new pointer:
+5. Add the profile to the cores, which no test here checks:
    - `cores/common.mk`: `PROFILES_ALL` and the `CORE_TARGET_`, `SIMD_CFLAGS_` and `CPU_CFLAG_` values, equal to those in `build/devices.zig`
    - `cores/Makefile`: `<core>_ARGS_<profile>` for each core that needs its own
 6. Write the boot hook, and add any extra files it ships to `build/package.zig` and `tools/release_layout.zig`.
