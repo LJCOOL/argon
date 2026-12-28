@@ -7,7 +7,6 @@ const boot = @import("build/boot.zig");
 const package = @import("build/package.zig");
 const devices = @import("build/devices.zig");
 const xu_boot = @import("build/xu_boot.zig");
-const savestate_roundtrip = @import("build/savestate_roundtrip.zig");
 
 /// Registers application builds, host checks, core commands, and release packaging.
 pub fn build(b: *std.Build) void {
@@ -36,7 +35,6 @@ pub fn build(b: *std.Build) void {
         .host_z2d = host_z2d_mod,
     };
     boot.register(b, target, optimize);
-    savestate_roundtrip.register(b);
     const production = modules.createProduction(b, config);
     b.installArtifact(production.launcher);
     b.installArtifact(production.updater);
