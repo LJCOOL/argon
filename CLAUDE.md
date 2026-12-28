@@ -2,12 +2,20 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-Argon is a Zig (0.16.0) libretro frontend for the Miyoo Mini Flip (ARMv7 NEON, glibc 2.17). It cannot run on the host: development happens through host tests with simulated devices, then cross-compiled builds packaged for an SD card.
+Argon is a Zig (0.16.0) libretro frontend for three handhelds, all built against glibc 2.17:
+
+| Device | `-Ddevice` | CPU |
+| --- | --- | --- |
+| Miyoo Mini Flip | `flip` (default) | ARMv7 NEON, Cortex-A7 |
+| TrimUI Brick | `brick` | AArch64, Cortex-A53 |
+| Magicx XU Mini M | `xu_mini_m` | AArch64, Cortex-A35 |
+
+It cannot run on the host: development happens through host tests with simulated devices, then cross-compiled builds packaged for an SD card. A release bundle carries all three devices, whichever one `-Ddevice` selects.
 
 ## Commands
 
 ```sh
-zig build -Doptimize=ReleaseFast           # ARM launcher + updater (-Ddevice=flip default)
+zig build -Doptimize=ReleaseFast           # launcher + updater for one device (-Ddevice=flip|brick|xu_mini_m)
 zig build test                             # all host-side tests
 zig build run-<suite>_tests                # one suite, e.g. run-renderer_tests, run-scheduler_tests
 zig build -l                               # list every step (many targeted test steps exist)
