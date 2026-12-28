@@ -2,7 +2,7 @@
 
 /// Declares which optional hardware a device has; generic code skips absent hardware.
 pub const Capabilities = struct {
-    /// Device has a headphone jack with a readable detect line.
+    /// Device can detect headphones; without it, one volume serves the speaker and headphones.
     headphone_jack: bool,
     /// Device has a speaker amplifier that must be enabled at boot.
     speaker_amp: bool,

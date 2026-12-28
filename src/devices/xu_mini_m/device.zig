@@ -19,9 +19,9 @@ pub const config = Config.DeviceConfig{
     .panel_orientation = .rotated_90,
     .device_display_name = identity.display_name,
     .capabilities = .{
-        // "rockchip,rk817-codec Headphones" reports SW_HEADPHONE_INSERT, inverted (see `jack`).
-        .headphone_jack = true,
-        // The codec's Playback Path boots OFF; the backend's writeMuteGpio routes it once the jack state is known.
+        // The device has a jack but cannot detect it (see `readHeadphonePlugged`).
+        .headphone_jack = false,
+        // The codec's Playback Path boots OFF; the backend's writeMuteGpio routes it once the daemon publishes a state.
         .speaker_amp = false,
         .lid_sensor = false,
         .overclock = false,
@@ -88,10 +88,11 @@ pub const suspend_state_path = "";
 /// Names the battery status file.
 pub const battery_status_path = "/sys/class/power_supply/battery/status";
 
-// The device tree inverts the detect pin, so the switch clears on insertion.
-const jack = @import("../linux_input/jack.zig").Jack(evdev.SystemOps, .{ .name = "rockchip,rk817-codec Headphones", .inverted = true });
-/// Reads the jack switch; null when the jack device or its switch state is unreadable.
-pub const readHeadphonePlugged = jack.read;
+/// Reports nothing: the kernel has a "rockchip,rk817-codec Headphones" switch, but on the device neither it
+/// nor its detect pin (gpio2 pin 22) changes when headphones go in.
+pub fn readHeadphonePlugged() ?bool {
+    return null;
+}
 
 /// Keeps XU Mini M brightness apart from other devices' on a shared card.
 pub const brightness_persist_path = paths.levelPath("brightness", identity.storage_tag);

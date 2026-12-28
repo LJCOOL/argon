@@ -14,7 +14,9 @@ test "xu config matches spec" {
     try std.testing.expectEqualStrings("XU MINI M", c.device_display_name);
     try std.testing.expectEqualStrings("XU MINI M", xu.device_display_name);
 
-    try std.testing.expect(c.capabilities.headphone_jack);
+    // The jack has no working detect line, so one volume serves the speaker and headphones.
+    try std.testing.expect(!c.capabilities.headphone_jack);
+    try std.testing.expectEqual(@as(?bool, null), xu.readHeadphonePlugged());
     try std.testing.expect(!c.capabilities.speaker_amp);
     try std.testing.expect(!c.capabilities.lid_sensor);
     try std.testing.expect(!c.capabilities.overclock);

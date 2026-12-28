@@ -334,11 +334,59 @@ test "AXP parsing rejects invalid readings" {
     try std.testing.expect(reading.charging);
 }
 
-test "absent lid sensor and headphone jack are skipped" {
-    var state = DaemonState{ .owner_pid = 0 };
+test "an absent lid sensor reads as open" {
     try std.testing.expect(!subject.TestAccess.readHallValue());
-    subject.TestAccess.checkHeadphone(&state);
-    try std.testing.expectEqual(@as(i8, -1), state.headphone_prev);
+}
+
+const HeadphonePublications = struct {
+    var values: [4]bool = undefined;
+    var count: usize = 0;
+    var signals: usize = 0;
+    var fail_next = false;
+
+    fn reset() void {
+        count = 0;
+        signals = 0;
+        fail_next = false;
+    }
+
+    fn write(muted: bool) bool {
+        if (fail_next) {
+            fail_next = false;
+            return false;
+        }
+        values[count] = muted;
+        count += 1;
+        return true;
+    }
+
+    fn signal(_: std.os.linux.pid_t) bool {
+        signals += 1;
+        return true;
+    }
+};
+
+test "a device without jack detection publishes headphones out exactly once" {
+    // The runner routes audio only after it reads a published state, so silence here would mean no sound.
+    HeadphonePublications.reset();
+    var state = DaemonState{ .owner_pid = 123 };
+    HeadphonePublications.fail_next = true;
+    for (0..3) |_| {
+        const plugged = subject.TestAccess.readHeadphone();
+        try std.testing.expectEqual(@as(?bool, false), plugged);
+        subject.TestAccess.updateHeadphone(&state, plugged.?, .{ .write = HeadphonePublications.write, .signal = HeadphonePublications.signal });
+    }
+    try std.testing.expectEqualSlices(bool, &.{false}, HeadphonePublications.values[0..HeadphonePublications.count]);
+    try std.testing.expectEqual(@as(usize, 1), HeadphonePublications.signals);
+}
+
+test "headphone changes are published once each" {
+    HeadphonePublications.reset();
+    var state = DaemonState{ .owner_pid = 123 };
+    for ([_]bool{ false, false, true, true, false }) |plugged| {
+        subject.TestAccess.updateHeadphone(&state, plugged, .{ .write = HeadphonePublications.write, .signal = HeadphonePublications.signal });
+    }
+    try std.testing.expectEqualSlices(bool, &.{ false, true, false }, HeadphonePublications.values[0..HeadphonePublications.count]);
 }
 
 var fake_open_calls: u32 = 0;
@@ -383,12 +431,6 @@ test "short power release sleeps only on a suspend-capable idle device" {
     try std.testing.expectEqual(.ignore, classifyPowerRelease(100_000_000, true, true, false));
     try std.testing.expectEqual(.ignore, classifyPowerRelease(100_000_000, true, false, true));
 }
-
-
-
-
-
-
 
 test "wake guard drops power presses for 1 s after a wake" {
     var s = DaemonState{ .owner_pid = 1, .power_down_mono_ns = 5 };

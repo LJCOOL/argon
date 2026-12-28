@@ -21,7 +21,8 @@ pub const playback_volume = "Playback Volume";
 /// Holds the codec at full scale; the runner's software gain is the volume control.
 pub const playback_volume_max: c_long = 182;
 
-/// Picks the `Playback Path` item for the jack state.
+/// Picks the `Playback Path` item for the published state. The daemon always publishes headphones out here;
+/// the SPK path feeds the jack too, so headphones still play.
 pub fn pathFor(headphones: bool) u32 {
     return if (headphones) path_headphones else path_speaker;
 }

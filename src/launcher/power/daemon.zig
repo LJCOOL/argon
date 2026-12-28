@@ -1375,9 +1375,20 @@ fn completeWorkerPowerOff(status_fd: i32, owner_hold: ?*power.OwnerHold) void {
     });
 }
 
+/// Reports whether headphones are in, or null when the jack is unreadable. A device without jack
+/// detection always reports them out: the runner routes audio only once a state is published.
+fn readHeadphone() ?bool {
+    if (comptime !device.config.capabilities.headphone_jack) return false;
+    return device.readHeadphonePlugged();
+}
+
 fn checkHeadphone(state: *DaemonState) void {
-    if (comptime !device.config.capabilities.headphone_jack) return;
-    const plugged = device.readHeadphonePlugged() orelse return;
+    const plugged = readHeadphone() orelse return;
+    updateHeadphone(state, plugged, .{ .write = writeTmpfsAudioMute, .signal = signalOwner });
+}
+
+/// Publishes the headphone state when it is new or an earlier publication failed.
+fn updateHeadphone(state: *DaemonState, plugged: bool, ops: MutePublicationOps) void {
     const val: i8 = if (plugged) 0 else 1;
 
     const prev = state.headphone_prev;
@@ -1388,7 +1399,7 @@ fn checkHeadphone(state: *DaemonState) void {
         state.pending_mute = plugged;
     }
     state.headphone_prev = val;
-    _ = publishPendingMute(state, .{ .write = writeTmpfsAudioMute, .signal = signalOwner });
+    _ = publishPendingMute(state, ops);
 }
 
 fn readPidFile() linux.pid_t {
@@ -1459,7 +1470,9 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
     /// Provides the original declaration for regression tests.
     pub const SuspendAttempt = ModuleTestOwner.SuspendAttempt;
     /// Provides the original declaration for regression tests.
-    pub const checkHeadphone = ModuleTestOwner.checkHeadphone;
+    pub const readHeadphone = ModuleTestOwner.readHeadphone;
+    /// Provides the original declaration for regression tests.
+    pub const updateHeadphone = ModuleTestOwner.updateHeadphone;
     /// Provides the original declaration for regression tests.
     pub const readHallValue = ModuleTestOwner.readHallValue;
     /// Provides the original declaration for regression tests.

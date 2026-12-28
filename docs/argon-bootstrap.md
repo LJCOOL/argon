@@ -10,6 +10,8 @@ On the Brick, the runner shows game frames, settings images, dual screens, the L
 
 The Brick keeps its own levels on a shared card: brightness in `/.data/brightness-brick`, volume in `/.data/volume-brick`, and the UI scale under the `ui_scale_brick` key of `/.data/settings.toml`. The XU Mini M uses `/.data/brightness-xu_mini_m`, `/.data/volume-xu_mini_m` and `ui_scale_xu_mini_m`. The Flip keeps `/.data/brightness`, `/.data/volume` and `ui_scale`.
 
+The Flip and the Brick detect headphones. They keep separate speaker and headphone volumes, add 9 dB for headphones, show the volume OSD when headphones go in or out, label it "HEADPHONE VOLUME" and show a headphone icon in the launcher. The XU Mini M cannot detect headphones: neither the kernel's jack switch nor its detect pin (gpio2 pin 22) changes on insertion. Headphones still play there, but share the speaker's volume, with no boost, OSD, label or icon.
+
 A Brick card must not carry `/.tmp_update/updater` from another frontend install; stock firmware would run that launcher instead. Rename it aside before the first Argon boot.
 
 All Argon startup machinery lives in `/boot`; `.tmp_update` contains only the stock blocker. Runtime commands poll every 50 ms with a default two-second timeout. There is no stock-launch fallback or loop-driver availability check.

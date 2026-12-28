@@ -40,6 +40,10 @@ A missing member stops the build with its name. `src/devices/contract.zig` lists
 
 Shared parts never ask which device they run on. They take what differs as a parameter.
 
+## Headphones
+
+Set `capabilities.headphone_jack` only after the jack state is seen to change on the device; a jack switch in the kernel is not proof. When it is false, the power daemon publishes headphones out once, which routes audio to the speaker path, and one volume serves both outputs. The XU Mini M works this way.
+
 ## Module paths
 
 Zig allows a file in one module per binary, and a relative import cannot leave its module root's folder. So:
