@@ -211,7 +211,7 @@ pub fn register(b: *std.Build, config: modules.Config, releases: std.EnumArray(d
     }
 
     const cp_devices = b.addSystemCommand(&.{
-        "sh", "-c", "cp -p bootstrap/devices.toml dist/devices.toml",
+        "sh", "-c", "mkdir -p dist && cp -p bootstrap/devices.toml dist/devices.toml",
     });
     assembly_step.dependOn(&cp_devices.step);
 

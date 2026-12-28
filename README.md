@@ -80,8 +80,9 @@ Requirements:
 - [SquashFS tools](https://github.com/plougher/squashfs-tools) 4.7.5
 
 ```sh
-git clone --recurse-submodules https://github.com/LJCOOL/argon.git
+git clone https://github.com/LJCOOL/argon.git
 cd argon
+make init                                            # check out the core sources
 zig build test                                       # host tests
 zig build -Doptimize=ReleaseFast -Ddevice=<id>       # launcher and updater for one device
 sh tools/ci/package.sh vX.Y.Z                        # installer files for every device, in dist/
@@ -241,5 +242,6 @@ Other third-party parts:
 | [Kernel modules](https://github.com/LJCOOL/argon-miyoo-modules) | GPL |
 | Flip clock code, adapted from the Miyoo SDL port | zlib |
 
-Every release carries the core, font, z2d and stb texts under `licenses/` in its
-runtime image. The zlib notice is in the source file.
+Every release carries the core, font, z2d and stb texts, and those of the
+libraries inside each core, under `licenses/`
+in its runtime image. The zlib notice is in the source file.
