@@ -17,15 +17,14 @@ const paths = [_][]const u8{
     "boot/argon-xu-init",
     "boot/argon-xu-start",
     "boot/xu/post-sysroot.sh",
-    "boot/xu/argon-xu-probe.sh",
     "ports/Install Argon.sh",
     "boot/00-argon-miyoo-loop.ko",
     ".tmp_update/runtime.sh",
     "System/starts/00-argon.sh",
     "boot/10-argon-early.ko",
 };
-const contents = [_][]const u8{ "flip helper", "brick helper", "xu helper", "supervisor", "early helper", "xu init", "xu start", "xu hook", "xu probe", "xu install", "module", "shell helper", "brick hook", "early module" };
-const modes = [_]u32{ 0o755, 0o755, 0o755, 0o755, 0o755, 0o755, 0o755, 0o644, 0o755, 0o755, 0o644, 0o755, 0o755, 0o644 };
+const contents = [_][]const u8{ "flip helper", "brick helper", "xu helper", "supervisor", "early helper", "xu init", "xu start", "xu hook", "xu install", "module", "shell helper", "brick hook", "early module" };
+const modes = [_]u32{ 0o755, 0o755, 0o755, 0o755, 0o755, 0o755, 0o755, 0o644, 0o755, 0o644, 0o755, 0o755, 0o644 };
 
 fn write(dir: std.Io.Dir, path: []const u8, bytes: []const u8) !void {
     if (std.mem.lastIndexOfScalar(u8, path, '/')) |i| try dir.createDirPath(io, path[0..i]);
@@ -79,7 +78,7 @@ test "seed lists every bootstrap file and System write root" {
     defer tmp.cleanup();
     var archive = try seed(tmp.dir, "seed.zip");
     defer archive.deinit(allocator);
-    try std.testing.expectEqual(19, archive.entries.len);
+    try std.testing.expectEqual(18, archive.entries.len);
     for (archive.entries[0..paths.len], paths, contents, modes) |entry, path, bytes, mode| {
         try std.testing.expectEqualStrings(path, entry.name);
         try std.testing.expectEqual(mode, entry.mode);

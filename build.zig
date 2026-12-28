@@ -6,7 +6,6 @@ const tests = @import("build/tests.zig");
 const boot = @import("build/boot.zig");
 const package = @import("build/package.zig");
 const devices = @import("build/devices.zig");
-const brick_probe = @import("build/brick_probe.zig");
 const xu_boot = @import("build/xu_boot.zig");
 const savestate_roundtrip = @import("build/savestate_roundtrip.zig");
 
@@ -37,7 +36,6 @@ pub fn build(b: *std.Build) void {
         .host_z2d = host_z2d_mod,
     };
     boot.register(b, target, optimize);
-    brick_probe.register(b);
     savestate_roundtrip.register(b);
     const production = modules.createProduction(b, config);
     b.installArtifact(production.launcher);

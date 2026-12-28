@@ -168,7 +168,6 @@ pub fn register(b: *std.Build, config: modules.Config, releases: std.EnumArray(d
         "mkdir -p dist/boot/xu dist/ports && install -m 0755 \"$0\" dist/boot/argon-xu-init" ++
             " && install -m 0755 bootstrap/argon-xu-start dist/boot/argon-xu-start" ++
             " && install -m 0644 bootstrap/xu/post-sysroot.sh dist/boot/xu/post-sysroot.sh" ++
-            " && install -m 0755 bootstrap/xu/argon-xu-probe.sh dist/boot/xu/argon-xu-probe.sh" ++
             " && install -m 0755 'bootstrap/xu/Install Argon.sh' 'dist/ports/Install Argon.sh'",
     });
     cp_xu.addFileArg(xu_init.getEmittedBin());

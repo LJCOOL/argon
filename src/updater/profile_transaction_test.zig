@@ -57,7 +57,6 @@ pub fn packageFixture(tmp: std.Io.Dir, root: []const u8, version: []const u8) !v
     try write(tmp, "dist/boot/argon-xu-init", "xu init", 0o755);
     try write(tmp, "dist/boot/argon-xu-start", "xu start", 0o755);
     try write(tmp, "dist/boot/xu/post-sysroot.sh", "# argon-xu-hook v1\n", 0o644);
-    try write(tmp, "dist/boot/xu/argon-xu-probe.sh", "#!/bin/sh\n", 0o755);
     try write(tmp, "dist/ports/Install Argon.sh", "#!/bin/sh\n", 0o755);
 
     const generator = std.mem.span(std.c.getenv("ARGON_PACKAGE_GENERATOR") orelse return error.MissingPackageGenerator);

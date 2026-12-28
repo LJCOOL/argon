@@ -103,20 +103,12 @@ run_start
 contains 'supervisor-missing' "$LOG"
 ! grep -q '^supervisor ' "$EVENTS" || fail 'missing supervisor ran'
 
-# The probe runs once, before the supervisor, while its log is absent.
-prepare start-probe
+# Cards from older releases still hold the retired probe; it must not run.
+prepare start-old-probe
 mkdir -p "$ARGON_ROOT/boot/xu"
-cat > "$ARGON_ROOT/boot/xu/argon-xu-probe.sh" <<'INNER'
-printf 'probe log=%s\n' "$ARGON_PROBE_LOG" >> "$EVENTS"
-printf 'probed\n' > "$ARGON_PROBE_LOG"
-INNER
+printf 'echo probe >> "$EVENTS"\n' > "$ARGON_ROOT/boot/xu/argon-xu-probe.sh"
 run_start
-contains "probe log=$ARGON_ROOT/.logs/xu-probe.txt" "$EVENTS"
-before 'probe log=' 'supervisor ' "$EVENTS"
-contains 'probe-exit status=0' "$LOG"
-: > "$EVENTS"
-run_start
-! grep -q '^probe ' "$EVENTS" || fail 'probe ran again with its log present'
+! grep -q '^probe' "$EVENTS" || fail 'retired probe ran'
 contains 'supervisor ARGON_PROFILE=' "$EVENTS"
 
 # The real supervisor must know the XU profile. It finds no release on an empty card and

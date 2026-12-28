@@ -26,7 +26,7 @@ with zipfile.ZipFile(root / 'argon.zip') as application:
 bootstrap_line = next(line for line in manifest.splitlines() if line.startswith('bootstrap = ['))
 bootstrap = json.loads(bootstrap_line[len('bootstrap = '):])
 assert bootstrap[-1] == 'boot/10-argon-early.ko'
-for path in ['boot/argon-xu-init', 'boot/argon-xu-start', 'boot/xu/post-sysroot.sh', 'boot/xu/argon-xu-probe.sh', 'ports/Install Argon.sh']:
+for path in ['boot/argon-xu-init', 'boot/argon-xu-start', 'boot/xu/post-sysroot.sh', 'ports/Install Argon.sh']:
     assert path in seed_names, path
     assert 'payload/' + path in application_names, path
     assert path in bootstrap, path
