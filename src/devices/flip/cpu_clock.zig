@@ -1,5 +1,25 @@
 //! SigmaStar CPU PLL operations and register mapping, adapted from DraStic's Miyoo SDL port.
 //! https://github.com/tigerhu67/nds_drastic/blob/master/sdl2/src/video/mmiyoo/SDL_video_mmiyoo.c
+//! This is an altered version, rewritten in Zig. The original's notice follows.
+//!
+//! Copyright (C) 1997-2022 Sam Lantinga <slouken@libsdl.org>
+//! Copyright (C) 2022-2022 Steward Fu <steward.fu@gmail.com>
+//!
+//! This software is provided 'as-is', without any express or implied
+//! warranty.  In no event will the authors be held liable for any damages
+//! arising from the use of this software.
+//!
+//! Permission is granted to anyone to use this software for any purpose,
+//! including commercial applications, and to alter it and redistribute it
+//! freely, subject to the following restrictions:
+//!
+//! 1. The origin of this software must not be misrepresented; you must not
+//!    claim that you wrote the original software. If you use this software
+//!    in a product, an acknowledgment in the product documentation would be
+//!    appreciated but is not required.
+//! 2. Altered source versions must be plainly marked as such, and must not be
+//!    misrepresented as being the original software.
+//! 3. This notice may not be removed or altered from any source distribution.
 const std = @import("std");
 const linux = std.os.linux;
 const divsrc: u64 = 432000000 * 524288;
