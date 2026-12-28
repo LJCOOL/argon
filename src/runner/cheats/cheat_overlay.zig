@@ -118,7 +118,7 @@ pub const Overlay = struct {
         if (self.menu != null or blocked or !config.session.available()) return;
         const screen = @as(usize, device.config.screen_width) * device.config.screen_height;
         const scale = config.ui_layout.scale;
-        const tile_len = @as(usize, osd.cheatsCardWidth(scale)) * osd.cheatsCardHeight(scale);
+        const tile_len = @as(usize, osd.cheatsCardWidth(scale, device.config.screen_width)) * osd.cheatsCardHeight(scale);
         // The runner's UI scale is fixed for the session, so the tiles sized here stay valid while open.
         const layer = allocator.alloc(u32, tile_len) catch {
             argonrun_log.err("runner: cheats card layer allocation failed");
@@ -137,7 +137,7 @@ pub const Overlay = struct {
             argonrun_log.err("runner: cheats card backdrop allocation failed");
             return;
         };
-        const retained = osd.CheatsRetained.init(allocator, scale) catch {
+        const retained = osd.CheatsRetained.init(allocator, scale, device.config.screen_width) catch {
             allocator.free(layer);
             allocator.free(tile);
             allocator.free(backdrop);
@@ -186,7 +186,7 @@ pub const Overlay = struct {
             break :blk self.retained.?.render(config.io, allocator, tile, scale, &filtered, view, config.background, config.foreground, config.accent, config.button_layout);
         } else self.retained.?.render(config.io, allocator, tile, scale, config.session, view, config.background, config.foreground, config.accent, config.button_layout);
         const layer = self.layer.?;
-        const width = osd.cheatsCardWidth(scale);
+        const width = osd.cheatsCardWidth(scale, device.config.screen_width);
         const height = osd.cheatsCardHeight(scale);
         var rows: video.RowSpan = .{ .top = 0, .bottom = height };
         if (changed and self.layer_key != 0) {

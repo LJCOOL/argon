@@ -22,20 +22,24 @@ const bg: u32 = 0xff202020;
 const fg: u32 = 0xffe0e0e0;
 const accent: u32 = 0xff3080f0;
 
+const flip_width: u32 = 752;
+const brick_width: u32 = 1024;
+const xu_width: u32 = 640;
+
 fn render(pixels: []u32, view: subject.CheatsCardView) void {
-    renderAt(pixels, 2, view);
+    renderAt(pixels, 2, flip_width, view);
 }
 
-fn renderAt(pixels: []u32, scale: u8, view: subject.CheatsCardView) void {
+fn renderAt(pixels: []u32, scale: u8, screen_width: u32, view: subject.CheatsCardView) void {
     const source: Source = .{
         .descs = &.{ "Infinite lives", "Max money and a very long description that cannot fit on one row", "Moon jump", "All items", "Debug menu", "Invincible", "Level select", "Walk through walls" },
         .on = &.{ true, false, true, false, false, false, false, false },
     };
-    subject.renderCheatsCard(std.testing.io, std.testing.allocator, pixels, scale, &source, view, bg, fg, accent, .nintendo);
+    subject.renderCheatsCard(std.testing.io, std.testing.allocator, pixels, scale, screen_width, &source, view, bg, fg, accent, .nintendo);
 }
 
 test "cheats card fills the selected row with the accent" {
-    const w = subject.cheatsCardWidth(2);
+    const w = subject.cheatsCardWidth(2, flip_width);
     const h = subject.cheatsCardHeight(2);
     const pixels = try std.testing.allocator.alloc(u32, @as(usize, w) * h);
     defer std.testing.allocator.free(pixels);
@@ -53,12 +57,37 @@ test "cheats card fills the selected row with the accent" {
 test "cheats card fits six rows on the Flip" {
     try std.testing.expectEqual(@as(usize, 6), subject.CHEATS_VISIBLE_ROWS);
     try std.testing.expect(subject.cheatsCardHeight(2) <= 560);
-    try std.testing.expect(subject.cheatsCardWidth(2) <= 752);
+    try std.testing.expect(subject.cheatsCardWidth(2, flip_width) <= 752);
 }
 
 test "cheats card fits the Flip hardware OSD layer" {
     // flip_gfx.osdLayerDimensions(752, 2).height; a taller card falls back to the CPU blend.
     try std.testing.expect(subject.cheatsCardHeight(2) <= 444);
+}
+
+test "cheats card fits the XU Mini M screen" {
+    // The runner drops a card larger than the screen, leaving only the dimmed game.
+    try std.testing.expect(subject.cheatsCardWidth(1, xu_width) <= xu_width);
+    try std.testing.expect(subject.cheatsCardWidth(2, xu_width) <= xu_width);
+    try std.testing.expect(subject.cheatsCardHeight(2) <= 480);
+}
+
+test "cheats card keeps its full width where the screen has room" {
+    try std.testing.expectEqual(@as(u32, 680), subject.cheatsCardWidth(2, flip_width));
+    try std.testing.expectEqual(@as(u32, 1020), subject.cheatsCardWidth(3, brick_width));
+}
+
+test "cheats hints fit on the XU Mini M card" {
+    const w: usize = subject.cheatsCardWidth(2, xu_width);
+    const h: usize = subject.cheatsCardHeight(2);
+    const pixels = try std.testing.allocator.alloc(u32, w * h);
+    defer std.testing.allocator.free(pixels);
+    renderAt(pixels, 2, xu_width, .{ .selected = 0, .scroll_top = 0 });
+    // The hint row's left margin, inside the card's straight edges, holds only card fill.
+    const fill = pixels[(h - 50) * w + w / 2];
+    for (h - 45..h - 15) |y| {
+        for (2..12) |x| try std.testing.expectEqual(fill, pixels[y * w + x]);
+    }
 }
 
 test "cheats marquee holds, scrolls, then holds at the end" {
@@ -80,7 +109,7 @@ test "cheats bar slides between rows and jumps when motion is off" {
 }
 
 test "cheats bar draws at its row, not the selected row" {
-    const w = subject.cheatsCardWidth(2);
+    const w = subject.cheatsCardWidth(2, flip_width);
     const h = subject.cheatsCardHeight(2);
     const pixels = try std.testing.allocator.alloc(u32, @as(usize, w) * h);
     defer std.testing.allocator.free(pixels);
@@ -117,7 +146,7 @@ const CardPair = struct {
     w: usize,
     h: usize,
     fn init(va: subject.CheatsCardView, vb: subject.CheatsCardView) !CardPair {
-        const w: usize = subject.cheatsCardWidth(2);
+        const w: usize = subject.cheatsCardWidth(2, flip_width);
         const h: usize = subject.cheatsCardHeight(2);
         const a = try std.testing.allocator.alloc(u32, w * h);
         const b = try std.testing.allocator.alloc(u32, w * h);
@@ -179,13 +208,14 @@ const Rig = struct {
     tile: []u32,
     want: []u32,
     scale: u8,
-    fn init(scale: u8) !Rig {
-        const n = @as(usize, subject.cheatsCardWidth(scale)) * subject.cheatsCardHeight(scale);
+    screen_width: u32,
+    fn init(scale: u8, screen_width: u32) !Rig {
+        const n = @as(usize, subject.cheatsCardWidth(scale, screen_width)) * subject.cheatsCardHeight(scale);
         const tile = try std.testing.allocator.alloc(u32, n);
         errdefer std.testing.allocator.free(tile);
         const want = try std.testing.allocator.alloc(u32, n);
         errdefer std.testing.allocator.free(want);
-        return .{ .retained = try subject.CheatsRetained.init(std.testing.allocator, scale), .tile = tile, .want = want, .scale = scale };
+        return .{ .retained = try subject.CheatsRetained.init(std.testing.allocator, scale, screen_width), .tile = tile, .want = want, .scale = scale, .screen_width = screen_width };
     }
     fn deinit(self: *Rig) void {
         self.retained.deinit(std.testing.allocator);
@@ -196,7 +226,7 @@ const Rig = struct {
         return self.retained.render(std.testing.io, std.testing.allocator, self.tile, self.scale, source, view, bg, fg, accent, .nintendo);
     }
     fn check(self: *Rig, source: *const Source, view: subject.CheatsCardView) !void {
-        subject.renderCheatsCard(std.testing.io, std.testing.allocator, self.want, self.scale, source, view, bg, fg, accent, .nintendo);
+        subject.renderCheatsCard(std.testing.io, std.testing.allocator, self.want, self.scale, self.screen_width, source, view, bg, fg, accent, .nintendo);
         try expectNear(self.want, self.tile);
     }
 };
@@ -213,13 +243,13 @@ test "retained matches reference" {
         .{ .selected = 2, .scroll_top = 0, .bar_row = 2.5 },
         .{ .selected = 2, .scroll_top = 0, .bar_row = 2.3 },
     };
-    for ([_]u8{ 1, 2, 3 }) |scale| {
-        var rig = try Rig.init(scale);
+    for ([_]u8{ 1, 2, 3, 2 }, [_]u32{ flip_width, flip_width, brick_width, xu_width }) |scale, screen_width| {
+        var rig = try Rig.init(scale, screen_width);
         defer rig.deinit();
         for (views) |view| {
             _ = rig.draw(&long_source, view);
             rig.check(&long_source, view) catch |e| {
-                std.debug.print("scale {d} view {any}\n", .{ scale, view });
+                std.debug.print("scale {d} screen {d} view {any}\n", .{ scale, screen_width, view });
                 return e;
             };
         }
@@ -227,7 +257,7 @@ test "retained matches reference" {
 }
 
 test "steady frame redraws nothing" {
-    var rig = try Rig.init(2);
+    var rig = try Rig.init(2, flip_width);
     defer rig.deinit();
     const view: subject.CheatsCardView = .{ .selected = 2, .scroll_top = 0 };
     try std.testing.expect(rig.draw(&long_source, view));
@@ -237,7 +267,7 @@ test "steady frame redraws nothing" {
 }
 
 test "toggle redraws only that row" {
-    var rig = try Rig.init(2);
+    var rig = try Rig.init(2, flip_width);
     defer rig.deinit();
     var on = [_]bool{ true, false, true, false, false, false, false, false };
     var source: Source = .{ .descs = long_source.descs, .on = &on };
@@ -252,7 +282,7 @@ test "toggle redraws only that row" {
 }
 
 test "scroll remaps rows by content" {
-    var rig = try Rig.init(2);
+    var rig = try Rig.init(2, flip_width);
     defer rig.deinit();
     _ = rig.draw(&long_source, .{ .selected = 5, .scroll_top = 0 });
     rig.retained.card.resetCounters();
@@ -263,7 +293,7 @@ test "scroll remaps rows by content" {
 }
 
 test "marquee redraws only the selected row" {
-    var rig = try Rig.init(2);
+    var rig = try Rig.init(2, flip_width);
     defer rig.deinit();
     _ = rig.draw(&long_source, .{ .selected = 1, .scroll_top = 0, .marquee_elapsed_ns = 1_200_000_000 });
     rig.retained.card.resetCounters();
@@ -274,7 +304,7 @@ test "marquee redraws only the selected row" {
 }
 
 test "bar slide redraws nothing" {
-    var rig = try Rig.init(2);
+    var rig = try Rig.init(2, flip_width);
     defer rig.deinit();
     _ = rig.draw(&long_source, .{ .selected = 3, .scroll_top = 0, .bar_row = 2 });
     rig.retained.card.resetCounters();

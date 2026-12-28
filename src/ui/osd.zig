@@ -1376,9 +1376,9 @@ pub fn cheatsBarRow(from: f64, to: f64, start_ns: i64, now_ns: i64) f64 {
     return from + (to - from) * easing.easeOutCubic(progress);
 }
 
-/// Cheats card tile width in pixels for a UI scale.
-pub fn cheatsCardWidth(ui_scale: u8) u32 {
-    return @intFromFloat(@round(CHEATS_CARD_W * cheatsK(ui_scale)));
+/// Cheats card tile width in pixels for a UI scale, narrowed to a screen `screen_width` pixels wide.
+pub fn cheatsCardWidth(ui_scale: u8, screen_width: u32) u32 {
+    return @min(screen_width, @as(u32, @intFromFloat(@round(CHEATS_CARD_W * cheatsK(ui_scale)))));
 }
 
 /// Cheats card tile height in pixels for a UI scale.
@@ -1411,6 +1411,7 @@ pub fn renderCheatsCard(
     allocator: std.mem.Allocator,
     pixels: []u32,
     ui_scale: u8,
+    screen_width: u32,
     source: anytype,
     view: CheatsCardView,
     bg: u32,
@@ -1419,7 +1420,7 @@ pub fn renderCheatsCard(
     button_layout: input_map.ButtonLayout,
 ) void {
     const k = cheatsK(ui_scale);
-    const width = cheatsCardWidth(ui_scale);
+    const width = cheatsCardWidth(ui_scale, screen_width);
     const height = cheatsCardHeight(ui_scale);
     if (pixels.len < @as(usize, width) * height) return;
     const tile = pixels[0 .. @as(usize, width) * height];
@@ -1502,16 +1503,18 @@ pub fn renderCheatsCard(
 pub const CheatsRetained = struct {
     card: retained_card.RetainedCard(CHEATS_VISIBLE_ROWS),
     scale: u8,
+    screen_width: u32,
 
     /// Tile rows the last `render` rewrote; empty when it returned false.
     pub fn dirtyRows(self: *const CheatsRetained) retained_card.RowSpan {
         return self.card.dirtyRows();
     }
 
-    pub fn init(allocator: std.mem.Allocator, ui_scale: u8) !CheatsRetained {
+    pub fn init(allocator: std.mem.Allocator, ui_scale: u8, screen_width: u32) !CheatsRetained {
         var self: CheatsRetained = .{
-            .card = try retained_card.RetainedCard(CHEATS_VISIBLE_ROWS).init(allocator, cheatsCardWidth(ui_scale), cheatsCardHeight(ui_scale)),
+            .card = try retained_card.RetainedCard(CHEATS_VISIBLE_ROWS).init(allocator, cheatsCardWidth(ui_scale, screen_width), cheatsCardHeight(ui_scale)),
             .scale = ui_scale,
+            .screen_width = screen_width,
         };
         for (0..CHEATS_VISIBLE_ROWS) |slot| self.card.setInk(retained_card.rowId(@intCast(slot)), true);
         return self;
@@ -1538,16 +1541,16 @@ pub const CheatsRetained = struct {
         button_layout: input_map.ButtonLayout,
     ) bool {
         if (ui_scale != self.scale) {
-            const card = retained_card.RetainedCard(CHEATS_VISIBLE_ROWS).init(allocator, cheatsCardWidth(ui_scale), cheatsCardHeight(ui_scale)) catch {
+            const card = retained_card.RetainedCard(CHEATS_VISIBLE_ROWS).init(allocator, cheatsCardWidth(ui_scale, self.screen_width), cheatsCardHeight(ui_scale)) catch {
                 std.log.err("osd: cheats card rebuild for scale {d} failed", .{ui_scale});
                 return false;
             };
             self.card.deinit(allocator);
-            self.* = .{ .card = card, .scale = ui_scale };
+            self.* = .{ .card = card, .scale = ui_scale, .screen_width = self.screen_width };
             for (0..CHEATS_VISIBLE_ROWS) |slot| self.card.setInk(retained_card.rowId(@intCast(slot)), true);
         }
         const k = cheatsK(ui_scale);
-        const width = cheatsCardWidth(ui_scale);
+        const width = cheatsCardWidth(ui_scale, self.screen_width);
         const height = cheatsCardHeight(ui_scale);
         if (tile.len < @as(usize, width) * height) return false;
         const alpha = internal.background_alpha;
@@ -1556,7 +1559,7 @@ pub const CheatsRetained = struct {
         const message: []const u8 = view.message orelse "";
         const chrome_key = retained_card.keyOf(.{ ui_scale, bg, fg, accent, alpha, button_layout, view.filtered, view.show_filter_hint, has_message, message });
         if (self.card.piece(.chrome, .{ .x = 0, .y = 0, .w = width, .h = height }, chrome_key)) |buf| {
-            drawCheatsChrome(io, allocator, buf, ui_scale, view, bg, fg, accent, button_layout);
+            drawCheatsChrome(io, allocator, buf, width, ui_scale, view, bg, fg, accent, button_layout);
         }
 
         const rows_top = (CHEATS_PAD_TOP + CHEATS_TITLE_H) * k;
@@ -1619,9 +1622,8 @@ fn cheatsTextMaxX(width: u32, k: f64) f64 {
 }
 
 /// Draws the card background, title, note and hints: everything but the rows and the selection bar.
-fn drawCheatsChrome(io: std.Io, allocator: std.mem.Allocator, buf: []u32, ui_scale: u8, view: CheatsCardView, bg: u32, fg: u32, accent: u32, button_layout: input_map.ButtonLayout) void {
+fn drawCheatsChrome(io: std.Io, allocator: std.mem.Allocator, buf: []u32, width: u32, ui_scale: u8, view: CheatsCardView, bg: u32, fg: u32, accent: u32, button_layout: input_map.ButtonLayout) void {
     const k = cheatsK(ui_scale);
-    const width = cheatsCardWidth(ui_scale);
     const height = cheatsCardHeight(ui_scale);
     var surface = z2d.Surface{ .image_surface_argb = .{
         .buf = std.mem.bytesAsSlice(z2d.pixel.ARGB, std.mem.sliceAsBytes(buf)),
