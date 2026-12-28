@@ -6,6 +6,7 @@ src/.DS_Store
 .DS_Store
 zig-pkg/
 .worktrees/
+__pycache__/
 
 # Libretro core binaries (deployed separately to SD card)
 systems/**/*.so
