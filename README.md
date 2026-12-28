@@ -154,8 +154,9 @@ theme with the same name as a built-in one replaces it.
 Each system has at most one overlay per screen-size mode, found by filename:
 
 ```
-<width>x<height>.fit.png        # Fit
-<width>x<height>.integer.png    # Integer and Overscale
+<width>x<height>.fit.png          # Fit
+<width>x<height>.integer.png      # Integer
+<width>x<height>.overscale.png    # Overscale
 ```
 
 Width and height are the device's rendering size (Miyoo Mini Flip: `752x560`, TrimUI Brick: `1024x768`,
