@@ -1,0 +1,412 @@
+#!/bin/sh
+export ARGON_PERF_LOG=0
+export ARGON_DS_CPU_MHZ=1800
+export DS_R3D_BINS=2
+export DS_PIN=emu=0,band=1,line=1,enginea=1,aux=1
+
+ROOT=${ARGON_ROOT:-/mnt/SDCARD}
+
+LOG=${ARGON_SUPERVISOR_LOG:-$ROOT/.logs/argon-supervisor.log}
+BACKOFFS=${ARGON_BACKOFFS:-"1 2 4 8 16 30"}
+STABLE_SECONDS=${ARGON_STABLE_SECONDS:-60}
+SAFE_FAILURES=${ARGON_SAFE_FAILURES:-5}
+STOP_GRACE_SECONDS=${ARGON_STOP_GRACE_SECONDS:-5}
+# The MI GFX background cache defaults to enabled. Set it to 0 to disable it.
+ARGON_LAUNCHER_MI_GFX_BACKGROUND_CACHE=${ARGON_LAUNCHER_MI_GFX_BACKGROUND_CACHE:-1}
+# The Brick hook names its profile; the Flip boot chain does not, so the Flip is the default.
+PROFILE=${ARGON_PROFILE:-armv7-neon-gnueabihf-glibc217}
+case "$PROFILE" in
+    armv7-neon-gnueabihf-glibc217) SYSTEM_LIBS=/lib:/config/lib:/customer/lib ;;
+    aarch64-gnu-glibc217) SYSTEM_LIBS=/lib:/usr/lib ;;
+    aarch64-a35-gnu-glibc217) SYSTEM_LIBS=/lib:/usr/lib ;;
+    *) SYSTEM_LIBS= ;;
+esac
+ARGON_PROFILE=$PROFILE
+export ARGON_PROFILE
+LD_LIBRARY_PATH=$SYSTEM_LIBS
+BIN=
+UPDATE_ARCHIVE=$ROOT/argon.zip
+BOOTSTRAP_HELPER=$ROOT/boot/bootstrap/$PROFILE/argon-update
+UPDATE_HELPER=$BOOTSTRAP_HELPER
+ACTIVE_VERSION=$ROOT/.updates/active-version
+# Safe mode is per device on the shared card; the Flip keeps the original name.
+case "$PROFILE" in
+    armv7-neon-gnueabihf-glibc217) MARKER=$ROOT/.config/argon-disable-autostart ;;
+    *) MARKER=$ROOT/.config/argon-disable-autostart-$PROFILE ;;
+esac
+
+mkdir -p "$ROOT/.logs" "$(dirname "$LOG")" || exit 1
+: >> "$LOG" || exit 1
+
+log() {
+    printf '%s\n' "$*" >> "$LOG"
+}
+
+valid_version() (
+    value=$1
+    case "$value" in ''|*[!0-9.Bbeta-]*|*..*) exit 1 ;; esac
+    base=${value%%-*}
+    if [ "$base" != "$value" ]; then
+        beta=${value#*-beta.}
+        [ "$base-beta.$beta" = "$value" ] || exit 1
+        case "$beta" in ''|*[!0-9]*) exit 1 ;; esac
+    else
+        base=${value%%B*}
+        if [ "$base" != "$value" ]; then
+            beta=${value#*B}
+            case "$beta" in ''|*[!0-9]*) exit 1 ;; esac
+        fi
+    fi
+    old_ifs=$IFS
+    IFS=.
+    set -- $base
+    IFS=$old_ifs
+    [ "$#" -eq 3 ] || exit 1
+    for part do
+        case "$part" in ''|*[!0-9]*) exit 1 ;; esac
+    done
+    exit 0
+)
+
+read_version() {
+    [ -f "$1" ] || return 1
+    version=$(cat "$1") || return 1
+    valid_version "$version" || return 1
+    printf '%s\n' "$version"
+}
+
+runtime_point=
+runtime_mounted=0
+LOOP_DEV_ROOT=${ARGON_LOOP_DEV_ROOT:-/dev}
+
+runtime_command() {
+    "$@" >> "$LOG" 2>&1 &
+    runtime_pid=$!
+    ticks=0
+    timeout_ticks=$((${ARGON_RUNTIME_COMMAND_SECONDS:-2} * 20))
+    while kill -0 "$runtime_pid" 2>/dev/null; do
+        if [ "$ticks" -ge "$timeout_ticks" ]; then
+            log "runtime command timed out: $* pid=$runtime_pid"
+            cat "/proc/$runtime_pid/status" "/proc/$runtime_pid/wchan" >> "$LOG" 2>/dev/null || :
+            kill -KILL "$runtime_pid" 2>/dev/null || :
+            return 124
+        fi
+        sleep 0.05
+        ticks=$((ticks + 1))
+    done
+    wait "$runtime_pid"
+}
+
+cleanup_runtime() {
+    if [ "$runtime_mounted" -eq 1 ]; then
+        if ! runtime_command umount "$runtime_point"; then
+            log "runtime cleanup failed: $runtime_point"
+            return 1
+        fi
+        runtime_mounted=0
+    fi
+    if [ -n "$runtime_point" ]; then
+        rmdir "$runtime_point" 2>/dev/null || :
+        runtime_point=
+    fi
+}
+
+# Accepts the single-profile marker for this profile, or a profile list holding it as a whole element.
+marker_matches() {
+    [ "$1" = "$(printf 'version = "%s"\nprofile = "%s"' "$selected" "$PROFILE")" ] && return 0
+    head=$(printf 'version = "%s"\nprofiles = [' "$selected")
+    case "$1" in "$head"*"]") ;; *) return 1 ;; esac
+    list=${1#"$head"}
+    list=${list%]}
+    case "$list" in *"
+"*) return 1 ;; esac
+    old_ifs=$IFS
+    IFS=,
+    set -f
+    set -- $list
+    set +f
+    IFS=$old_ifs
+    for item do
+        [ "${item# }" = "\"$PROFILE\"" ] && return 0
+    done
+    return 1
+}
+
+select_release() {
+    selected=$1
+    valid_version "$selected" || return 1
+    release=$ROOT/.argon/releases/$selected
+    [ -f "$release/runtime.sqfs" ] || { log "runtime image missing: $selected"; return 1; }
+    for node in loop-control loop0; do
+        device=$LOOP_DEV_ROOT/$node
+        if [ -e "$device" ]; then
+            if [ "$node" = loop0 ]; then [ -b "$device" ] || return 1
+            else [ -c "$device" ] || return 1; fi
+        elif [ "$node" = loop0 ]; then
+            runtime_command mknod "$device" b 7 0 || return 1
+        else
+            runtime_command mknod "$device" c 10 237 || return 1
+        fi
+    done
+    runtime_point=$(mktemp -d /tmp/argon-runtime.XXXXXX) || return 1
+    runtime_command mount -t squashfs -o ro,loop "$release/runtime.sqfs" "$runtime_point"
+    mount_status=$?
+    if [ "$mount_status" -ne 0 ]; then
+        if [ "$mount_status" -eq 124 ]; then
+            log "leaving timed-out mount directory: $runtime_point"
+            runtime_point=
+        else
+            cleanup_runtime || :
+        fi
+        return 1
+    fi
+    runtime_mounted=1
+    actual=$(cat "$runtime_point/release.toml") || return 1
+    marker_matches "$actual" || { log "runtime marker mismatch: $selected"; return 1; }
+    ARGON_RELEASE_VERSION=$selected
+    ARGON_COMMON_ROOT=$runtime_point/common
+    ARGON_PROFILE_ROOT=$runtime_point/profiles/$PROFILE
+    BIN=$ARGON_PROFILE_ROOT/argon
+    [ -d "$ARGON_COMMON_ROOT" ] && [ -f "$BIN" ] && [ -x "$BIN" ] || {
+        log "Argon binary is not executable: $BIN"
+        return 1
+    }
+    LD_LIBRARY_PATH=$ARGON_PROFILE_ROOT/lib:$SYSTEM_LIBS
+    export ARGON_COMMON_ROOT ARGON_PROFILE_ROOT ARGON_RELEASE_VERSION LD_LIBRARY_PATH
+    return 0
+}
+
+choose_helper() {
+    UPDATE_HELPER=$BOOTSTRAP_HELPER
+}
+
+poweroff_failed_releases() {
+    [ "$stopping" -eq 0 ] || exit "$signal_status"
+    log "fatal: neither release could launch; powering off"
+    sync
+    if ! busybox poweroff >> "$LOG" 2>&1; then
+        log "orderly poweroff failed; requesting forced poweroff"
+        busybox poweroff -f >> "$LOG" 2>&1 || log "forced poweroff request failed"
+    fi
+    while [ "$stopping" -eq 0 ]; do sleep 1 || :; done
+    exit "$signal_status"
+}
+
+fallback_release() {
+    [ "$stopping" -eq 0 ] || exit "$signal_status"
+    [ "$previous_attempted" -eq 0 ] || poweroff_failed_releases
+    previous_attempted=1
+    [ -n "$previous" ] && [ "$previous" != "$active" ] || poweroff_failed_releases
+    # The card is shared: rolling back to a release without this device's profile would
+    # also downgrade the other device, and still leave this one unable to launch.
+    if ! grep -qx "profile = \"$PROFILE\"" "$ROOT/.argon/releases/$previous/devices.toml" 2>/dev/null; then
+        log "previous release has no $PROFILE profile: $previous"
+        poweroff_failed_releases
+    fi
+    cleanup_runtime || poweroff_failed_releases
+    [ -x "$BOOTSTRAP_HELPER" ] || poweroff_failed_releases
+    log "attempting previous release: $previous"
+    "$BOOTSTRAP_HELPER" --rollback >> "$LOG" 2>&1 || poweroff_failed_releases
+    selected=$(read_version "$ACTIVE_VERSION") || poweroff_failed_releases
+    [ "$selected" = "$previous" ] || poweroff_failed_releases
+    select_release "$previous" || poweroff_failed_releases
+}
+
+supervisor_uptime=$(cat /proc/uptime 2>/dev/null) || supervisor_uptime=unavailable
+log "supervisor-entry uptime=$supervisor_uptime"
+log "supervisor start: root=$ROOT archive=$UPDATE_ARCHIVE profile=$PROFILE"
+
+
+if [ -f "$MARKER" ]; then
+    log "autostart disabled by marker: $MARKER"
+    exit 0
+fi
+
+child_pid=
+stopping=0
+pending_signal=TERM
+signal_status=143
+
+terminate_child() {
+    signal=$1
+    log "terminating Argon: signal=$signal pid=$child_pid"
+    if kill "-$signal" "$child_pid" 2>/dev/null; then
+        sleep "$STOP_GRACE_SECONDS"
+        log "escalating Argon termination: signal=KILL pid=$child_pid"
+        kill -KILL "$child_pid" 2>/dev/null || :
+    fi
+}
+
+forward_signal() {
+    signal=$1
+    log "signal received: signal=$signal child_pid=${child_pid:-none}"
+    stopping=1
+    pending_signal=$signal
+    case "$signal" in
+        INT) signal_status=130 ;;
+        HUP) signal_status=129 ;;
+        *) signal_status=143 ;;
+    esac
+    if [ -n "$child_pid" ]; then
+        terminate_child "$signal"
+    fi
+}
+
+hold_boot_after_update_failure() {
+    log "boot held after update failure"
+    while [ "$stopping" -eq 0 ]; do
+        sleep 1 || :
+    done
+    exit "$signal_status"
+}
+
+trap 'forward_signal TERM' TERM
+trap 'forward_signal INT' INT
+trap 'forward_signal HUP' HUP
+trap 'cleanup_runtime || :' EXIT
+
+if [ -z "$SYSTEM_LIBS" ]; then
+    log "fatal: unknown profile: $PROFILE"
+    poweroff_failed_releases
+fi
+
+update_failed=0
+if [ -f "$UPDATE_ARCHIVE" ] || [ -f "$ROOT/.updates/profile-journal" ] || [ -f "$ROOT/.updates/rollback" ] || [ -f "$ROOT/.updates/rollback-journal" ]; then
+    choose_helper
+    if [ ! -x "$UPDATE_HELPER" ]; then
+        log "fatal: updater helper is not executable: $UPDATE_HELPER"
+        poweroff_failed_releases
+    fi
+    if [ -f "$UPDATE_ARCHIVE" ]; then
+        log "update archive found: $UPDATE_ARCHIVE"
+    else
+        log "update recovery required"
+    fi
+    unset ARGON_COMMON_ROOT ARGON_PROFILE_ROOT ARGON_RELEASE_VERSION
+    log "starting update helper: $UPDATE_HELPER"
+    LD_LIBRARY_PATH=$(dirname "$UPDATE_HELPER")/lib:$SYSTEM_LIBS
+    export LD_LIBRARY_PATH
+    "$UPDATE_HELPER" >> "$LOG" 2>&1
+    update_status=$?
+    log "update helper exited: status=$update_status"
+    case "$update_status" in
+        0)
+            ;;
+        1)
+            log "update helper reported an unrecoverable failure"
+            update_failed=1
+            ;;
+        *)
+            log "update helper exited with unexpected status $update_status"
+            update_failed=1
+            ;;
+    esac
+    # The release just installed may have replaced this script; let its own supervisor
+    # validate and launch it. The flag stops a second restart.
+    PUBLISHED_SUPERVISOR=$ROOT/boot/argon-supervisor
+    if [ "$update_failed" -eq 0 ] && [ "$stopping" -eq 0 ] && [ -z "${ARGON_SUPERVISOR_REEXEC:-}" ] && [ -f "$PUBLISHED_SUPERVISOR" ]; then
+        log "restarting into published supervisor: $PUBLISHED_SUPERVISOR"
+        trap - EXIT
+        ARGON_SUPERVISOR_REEXEC=1
+        export ARGON_SUPERVISOR_REEXEC
+        exec /bin/sh "$PUBLISHED_SUPERVISOR"
+    fi
+else
+    log "no update archive: $UPDATE_ARCHIVE"
+fi
+
+[ "$stopping" -eq 0 ] || exit "$signal_status"
+
+active=$(read_version "$ACTIVE_VERSION") || active=
+previous=$(read_version "$ROOT/.updates/previous-version") || previous=
+previous_attempted=0
+if [ -z "$active" ] || ! select_release "$active"; then
+    fallback_release
+fi
+
+export ROOT LD_LIBRARY_PATH ARGON_COMMON_ROOT ARGON_PROFILE_ROOT ARGON_RELEASE_VERSION
+export ARGON_LAUNCHER_MI_GFX_BACKGROUND_CACHE
+cd "$ROOT" || {
+    log "fatal: could not change directory to $ROOT"
+    exit 1
+}
+
+backoff_for_failure() {
+    wanted=$1
+    index=1
+    selected=30
+    for value in $BACKOFFS; do
+        selected=$value
+        [ "$index" -ge "$wanted" ] && break
+        index=$((index + 1))
+    done
+    printf '%s\n' "$selected"
+}
+
+failure_count=0
+launch_stable=0
+
+while :; do
+    [ "$stopping" -eq 0 ] || exit "$signal_status"
+
+    started=$(date +%s)
+    log "starting Argon: path=$BIN"
+    "$BIN" >> "$LOG" 2>&1 &
+    child_pid=$!
+    launcher_uptime=$(cat /proc/uptime 2>/dev/null) || launcher_uptime=unavailable
+    log "launcher-spawn uptime=$launcher_uptime pid=$child_pid"
+    log "Argon started: pid=$child_pid"
+    if [ "$stopping" -ne 0 ]; then
+        terminate_child "$pending_signal"
+    fi
+    wait "$child_pid"
+    status=$?
+    child_pid=
+
+    if [ "$stopping" -ne 0 ]; then
+        exit "$signal_status"
+    fi
+
+    finished=$(date +%s)
+    elapsed=$((finished - started))
+    log "Argon exited: status=$status elapsed=${elapsed}s"
+    if [ "$status" -eq 0 ]; then
+        log "Argon exit 0; supervisor stopping"
+        exit 0
+    fi
+    if [ "$status" -eq 75 ]; then
+        log "Argon exit 75; another instance is running"
+        exit 75
+    fi
+
+    if [ "$elapsed" -ge "$STABLE_SECONDS" ]; then
+        launch_stable=1
+        failure_count=0
+        log "Argon exit $status after ${elapsed}s; stable run reset"
+    elif [ "$launch_stable" -eq 0 ]; then
+        log "early launch failure: $ARGON_RELEASE_VERSION"
+        fallback_release
+        continue
+    else
+        failure_count=$((failure_count + 1))
+        log "Argon exit $status after ${elapsed}s; rapid failure $failure_count/$SAFE_FAILURES"
+    fi
+
+    backoff=$(backoff_for_failure "$failure_count")
+    log "retrying after backoff ${backoff}s"
+    if [ "$failure_count" -ge "$SAFE_FAILURES" ]; then
+        mkdir -p "$ROOT/.config" || {
+            [ "$update_failed" -eq 0 ] || hold_boot_after_update_failure
+            exit 1
+        }
+        : > "$MARKER" || {
+            [ "$update_failed" -eq 0 ] || hold_boot_after_update_failure
+            exit 1
+        }
+        log "safe mode enabled after $failure_count rapid failures: $MARKER"
+        [ "$update_failed" -eq 0 ] || hold_boot_after_update_failure
+        exit 0
+    fi
+
+    sleep "$backoff" || :
+done

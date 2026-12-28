@@ -1,0 +1,185 @@
+//! Selects device and re-exports shared paths.
+
+const build_ops = @import("build_options");
+const ConfigType = @import("config.zig");
+
+/// Re-exports the optional-hardware flags shape.
+pub const Capabilities = ConfigType.Capabilities;
+/// Re-exports the compile-time device configuration shape.
+pub const DeviceConfig = ConfigType.DeviceConfig;
+
+/// Re-exports both sticks' direction codes.
+pub const StickKeys = ConfigType.StickKeys;
+/// Re-exports both sticks' scaled positions.
+pub const StickPositions = ConfigType.StickPositions;
+
+/// Selects the device. This is the only device switch under `src/`; Zig needs literal import paths.
+const _hw = switch (build_ops.device) {
+    .flip => @import("flip/device.zig"),
+    .brick => @import("brick/device.zig"),
+    .xu_mini_m => @import("xu_mini_m/device.zig"),
+};
+/// Re-exports the device's screen, keys and optional hardware.
+pub const config: DeviceConfig = _hw.config;
+
+/// Re-exports the panel orientation enumeration.
+pub const PanelOrientation = ConfigType.PanelOrientation;
+/// Maps logical pixels to physical panel order for a build-time orientation.
+pub const panel_order = @import("panel_order.zig");
+/// Owns the framebuffer and puts upright logical frames on the panel in its orientation.
+pub const display = @import("display/display.zig");
+/// Selects the display type for this device's panel orientation.
+pub const device_display = display.Display(config.panel_orientation);
+/// Returns the device's hardware rotator, or null when the display copies on the CPU.
+pub const displayRotator = _hw.displayRotator;
+/// Reads the analog sticks' current positions; null without sticks or when the gamepad is unreadable.
+pub const readSticks = _hw.sticks.read;
+/// Releases the gamepad that `readSticks` opened; no-op without one.
+pub const closeSticks = _hw.sticks.close;
+/// Opens the configured framebuffer as this device's display.
+pub fn openDisplay() display.Error!device_display {
+    if (sharedScreen()) |screen| return device_display.openFb(screen, displayRotator());
+    // display-owner-exception: the device module is the display factory
+    return device_display.open(config.fb_device, displayRotator());
+}
+/// Opens the configured framebuffer after asking the driver for `page_count` pages.
+pub fn openDisplayPaged(page_count: u32) display.Error!device_display {
+    if (sharedScreen()) |screen| return device_display.openFb(screen, displayRotator());
+    // display-owner-exception: the device module is the display factory
+    return device_display.openPaged(config.fb_device, displayRotator(), page_count);
+}
+/// Returns the device's process-wide screen when it has one (the XU's DRM pages), else null.
+pub const sharedScreen = _hw.shared_screen.current;
+/// Lets this process (the launcher) use the device's shared screen; other processes stay on fbdev.
+pub const useSharedScreen = _hw.shared_screen.use;
+/// Hands the panel back from the device's shared screen at process exit; no-op without one.
+pub const closeDisplayScreen = _hw.shared_screen.close;
+
+const hand_back = @import("hand_back.zig");
+/// Re-exports what asking the launcher for the screen came to.
+pub const HandBack = hand_back.HandBack;
+/// Runs in the power daemon at power-off: gets the screen, or a finished animation, from the launcher `owner`.
+pub fn takeScreen(owner: @import("std").os.linux.pid_t, log: hand_back.LogFn) HandBack {
+    return _hw.shared_screen.take(owner, log);
+}
+
+comptime {
+    // Compile the display's device path on every target before its callers migrate to it.
+    if (@import("builtin").os.tag == .linux) {
+        _ = &openDisplay;
+        _ = &openDisplayPaged;
+    }
+}
+
+/// Describes frames in device-neutral terms for the frame presenter.
+pub const frame_request = @import("frame_request.zig");
+
+const _outputs = _hw.outputs;
+/// Selects the launcher frame presenter for the build.
+pub const Presenter = _outputs.Presenter;
+/// Selects the presenter frame-submission descriptor.
+pub const PresenterSubmitInfo = _outputs.PresenterSubmitInfo;
+/// Selects the presenter per-frame slot lease.
+pub const PresenterLease = _outputs.PresenterLease;
+/// Selects the presenter frame-completion report.
+pub const PresenterCompletion = _outputs.PresenterCompletion;
+/// Selects the runner frame composition backend.
+pub const FramePresenter = _outputs.FramePresenter;
+/// Selects the runner audio output.
+pub const AudioSink = _outputs.AudioSink;
+/// Selects the display-memory allocator for artwork.
+pub const DisplayMemory = _outputs.DisplayMemory;
+
+/// Names what a device's `device.zig` and `outputs.zig` must provide; the launcher checks its outputs in full with `requireAll`.
+pub const contract = @import("contract.zig");
+comptime {
+    contract.require("hardware", _hw, &contract.hardware);
+    contract.require("sticks", _hw.sticks, &contract.sticks);
+    contract.require("shared_screen", _hw.shared_screen, &contract.shared_screen);
+    contract.require("FramePresenter", FramePresenter, &contract.frame_presenter);
+    contract.require("AudioSink", AudioSink, &contract.audio_sink);
+}
+
+const _paths = @import("paths.zig");
+/// Resolves files in the selected versioned release.
+pub const release_paths = @import("release_paths");
+/// Re-exports the mounted SD-card root path.
+pub const sdcard_path = _paths.sdcard_path;
+/// Re-exports the ROM collection directory.
+pub const roms_path = _paths.roms_path;
+pub const systems_user_path = _paths.systems_user_path;
+pub const themes_user_file = _paths.themes_user_file;
+pub const overlays_user_path = _paths.overlays_user_path;
+/// Re-exports the saved-game directory.
+pub const saves_path = _paths.saves_path;
+/// Re-exports the savestate directory.
+pub const savestates_path = _paths.savestates_path;
+/// Re-exports the BIOS directory.
+pub const bios_path = _paths.bios_path;
+/// Re-exports the launcher log directory.
+pub const logs_path = _paths.logs_path;
+/// Re-exports the Argon data directory.
+pub const data_path = _paths.data_path;
+/// Re-exports the emulator PID file path.
+pub const emulator_pid_file = _paths.emulator_pid_file;
+/// Re-exports the runner sleep-ready marker path.
+pub const sleep_ready_tmpfs_path = _paths.sleep_ready_tmpfs_path;
+/// Re-exports the launcher singleton lock path.
+pub const launcher_lock_path = _paths.launcher_lock_path;
+/// Re-exports the shutdown-request publication lock path.
+pub const shutdown_request_lock_path = _paths.shutdown_request_lock_path;
+/// Re-exports the transient brightness value path.
+pub const brightness_tmpfs_path = _paths.brightness_tmpfs_path;
+/// Re-exports the transient volume value path.
+pub const volume_tmpfs_path = _paths.volume_tmpfs_path;
+/// Re-exports the transient battery value path.
+pub const battery_tmpfs_path = _paths.battery_tmpfs_path;
+/// Re-exports the transient charging state path.
+pub const charging_tmpfs_path = _paths.charging_tmpfs_path;
+/// Re-exports the transient internal-mute state path.
+pub const internal_audio_mute_tmpfs_path = _paths.internal_audio_mute_tmpfs_path;
+/// Re-exports the transient shutdown-request path.
+pub const shutdown_requested_tmpfs_path = _paths.shutdown_requested_tmpfs_path;
+/// Re-exports the shutdown-request staging path.
+pub const shutdown_requested_staging_tmpfs_path = _paths.shutdown_requested_staging_tmpfs_path;
+/// Re-exports the last-game persistence path.
+pub const last_game_path = _paths.last_game_path;
+/// Re-exports the latest-autosave persistence path.
+pub const last_autosave_path = _paths.last_autosave_path;
+/// Re-exports the recents persistence path.
+pub const recents_path = _paths.recents_path;
+
+/// Identifies the device this build is for.
+pub const id = _hw.id;
+/// Re-exports the release profile this build belongs to.
+pub const profile_id = _hw.profile_id;
+/// Re-exports the device hall-sensor control path.
+pub const hall_sensor_sysfs = _hw.hall_sensor_sysfs;
+/// Re-exports the device ALSA card directory.
+pub const alsa_card_dir = _hw.alsa_card_dir;
+/// Re-exports the device power-management test path.
+pub const axp_test_path = _hw.axp_test_path;
+/// Re-exports the device display name.
+pub const device_display_name = _hw.device_display_name;
+/// Re-exports the CPU PLL clock controls.
+pub const cpu_clock = _hw.cpu_clock;
+/// Re-exports the speaker amplifier enable operation.
+pub const enableSpeakerAmp = _hw.enableSpeakerAmp;
+/// Re-exports the battery charge file, empty when the battery is read through `axp_test_path`.
+pub const battery_capacity_path = _hw.battery_capacity_path;
+/// Selects the kernel suspend control file; empty when the device cannot suspend.
+pub const suspend_state_path = _hw.suspend_state_path;
+/// Re-exports the battery status file.
+pub const battery_status_path = _hw.battery_status_path;
+/// Re-exports the headphone jack read operation.
+pub const readHeadphonePlugged = _hw.readHeadphonePlugged;
+/// Re-exports the held-key query.
+pub const isKeyHeld = _hw.isKeyHeld;
+/// Re-exports the settings key that stores the UI scale.
+pub const ui_scale_setting_key = _hw.ui_scale_setting_key;
+/// Re-exports the persistent brightness value path.
+pub const brightness_persist_path = _hw.brightness_persist_path;
+/// Re-exports the persistent volume value path.
+pub const volume_persist_path = _hw.volume_persist_path;
+/// Re-exports the input setup run once at launcher start.
+pub const input = _hw.input;

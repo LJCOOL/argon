@@ -1,0 +1,103 @@
+#!/bin/sh
+# Argon TrimUI Brick boot hook, published as System/starts/00-argon.sh.
+# Stock firmware runs System/starts/*.sh one at a time before any stock service. On a Brick
+# this starts the stock gamepad service, runs Argon's supervisor and never returns, so stock
+# MainUI never starts. On any other device, or without a supervisor, it returns to stock at once.
+# Writes only to the SD card and /tmp.
+
+ROOT=${ARGON_ROOT:-/mnt/SDCARD}
+PROC=${ARGON_PROC:-/proc}
+TMP=${ARGON_TMP:-/tmp}
+TRIMUI_BIN=${ARGON_TRIMUI_BIN:-/usr/trimui/bin}
+TRIMUI_LIB=${ARGON_TRIMUI_LIB:-/usr/trimui/lib}
+INPUTD_WAIT=${ARGON_INPUTD_WAIT:-5}
+SYS=${ARGON_SYS:-/sys}
+WIFI_WAIT=${ARGON_WIFI_WAIT:-60}
+SUPERVISOR=$ROOT/boot/argon-supervisor
+LOG=$ROOT/.logs/argon-brick-boot.log
+
+grep -q TG3040 "$PROC/cpuinfo" 2>/dev/null || exit 0
+
+mkdir -p "$ROOT/.logs"
+log() { printf '%s\n' "$*" >> "$LOG"; }
+now_uptime() { cut -d' ' -f1 "$PROC/uptime" 2>/dev/null; }
+
+log "hook-entry uptime=$(now_uptime)"
+if [ ! -f "$SUPERVISOR" ]; then
+    log "supervisor-missing $SUPERVISOR"
+    exit 0
+fi
+
+# Inputd starts here, not in the supervisor: this hook runs once per boot, while the
+# supervisor restarts itself after every update.
+mkdir -p "$TMP/trimui_inputd"
+if [ -x "$TRIMUI_BIN/trimui_inputd" ]; then
+    LD_LIBRARY_PATH="$TRIMUI_LIB" "$TRIMUI_BIN/trimui_inputd" > /dev/null 2>&1 &
+    log "inputd-started pid=$!"
+    start=$(now_uptime)
+    tries=$((INPUTD_WAIT * 20))
+    while [ "$tries" -gt 0 ] && ! grep -q 'TRIMUI Player1' "$PROC/bus/input/devices" 2>/dev/null; do
+        sleep 0.05 2>/dev/null || usleep 50000
+        tries=$((tries - 1))
+    done
+    if [ "$tries" -gt 0 ]; then
+        log "inputd-ready after_ms=$(awk -v a="$start" -v b="$(now_uptime)" 'BEGIN { printf "%d", (b - a) * 1000 }')"
+    else
+        log "inputd-timeout"
+    fi
+else
+    log "inputd-missing $TRIMUI_BIN/trimui_inputd"
+fi
+
+# Argon has no use for Wi-Fi, and while wlan0 is up its driver refuses suspend (EBUSY on phy0).
+# Stock rc.d starts wpa_supplicant beside this hook, so keep both down through the rest of boot.
+wifi_off() {
+    tries=$WIFI_WAIT
+    while [ "$tries" -gt 0 ]; do
+        if pidof wpa_supplicant > /dev/null 2>&1; then
+            killall wpa_supplicant > /dev/null 2>&1
+            log "wifi-off wpa_supplicant"
+        fi
+        flags=$(cat "$SYS/class/net/wlan0/flags" 2>/dev/null)
+        if [ -n "$flags" ] && [ $((flags & 1)) = 1 ]; then
+            ifconfig wlan0 down > /dev/null 2>&1
+            log "wifi-off wlan0"
+        fi
+        sleep 1
+        tries=$((tries - 1))
+    done
+}
+
+# The AXP2202's charger and battery events wake the Brick from suspend by themselves, leaving it
+# awake with the screen dark so the next press reads as a sleep press. Only the power key may wake it.
+for wake in "$SYS"/class/power_supply/*/power/wakeup; do
+    [ -f "$wake" ] || continue
+    supply=${wake%/power/wakeup}
+    supply=${supply##*/}
+    if printf 'disabled\n' > "$wake" 2>/dev/null; then
+        log "wake-off $supply"
+    else
+        log "wake-off-failed $supply"
+    fi
+done
+
+ARGON_PROFILE=aarch64-gnu-glibc217
+ARGON_ROOT=$ROOT
+PATH=${ARGON_HOOK_PATH:-/usr/sbin:/usr/bin:/sbin:/bin}
+export ARGON_PROFILE ARGON_ROOT PATH
+
+# Stock mounts the card `sync`, so every write waits on the card: about 2 MB/s at best and far
+# slower in small writes. Argon fsyncs updates and save states itself, so cached writes are safe.
+if mount -o remount,async "$ROOT" > /dev/null 2>&1; then
+    log "sd-async"
+else
+    log "sd-async-failed"
+fi
+
+wifi_off &
+/bin/sh "$SUPERVISOR" >> "$LOG" 2>&1
+log "supervisor-exit status=$?"
+
+# Returning would hand the device to stock MainUI; hold here until power-off.
+trap '' HUP INT TERM
+while :; do sleep 60; done

@@ -1,0 +1,13 @@
+#!/bin/sh
+# Launch the separate supervisor exclusively from the module hook.
+ROOT=${ARGON_ROOT:-/mnt/SDCARD}
+ARGON_ROOT=$ROOT
+PATH=/usr/bin:/bin:/usr/sbin:/sbin
+LD_LIBRARY_PATH=/lib:/config/lib:/customer/lib
+export ROOT ARGON_ROOT PATH LD_LIBRARY_PATH
+REPORT=$ROOT/.logs/argon-early-boot.log
+mkdir -p "$ROOT/.logs" || exit 1
+: >> "$REPORT" || exit 1
+uptime=$(cat /proc/uptime 2>/dev/null) || uptime=unavailable
+printf 'helper-entry uptime=%s\n' "$uptime" >> "$REPORT"
+exec /bin/sh "$ROOT/boot/argon-supervisor" >> "$REPORT" 2>&1

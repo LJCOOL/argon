@@ -1,1 +1,16 @@
+zig-out/
+zig-cache/
+.zig-cache/
+dist/
 out/
+src/.DS_Store
+.DS_Store
+zig-pkg/
+.worktrees/
+__pycache__/
+
+# Libretro core binaries (deployed separately to SD card)
+systems/**/*.so
+systems/**/lib/
+
+.superpowers/

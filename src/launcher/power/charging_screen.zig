@@ -1,0 +1,129 @@
+//! Renders the charging screen until exit.
+
+const std = @import("std");
+const clock = @import("clock");
+const z2d = @import("z2d");
+const input = @import("input");
+const buttons = input.buttons;
+const tmpfs = @import("tmpfs");
+const daemon = @import("daemon");
+const device = @import("device");
+const linux = std.os.linux;
+const idle = @import("idle");
+
+const Layout = @import("ui_layout");
+const charging_render = @import("charging_render.zig");
+
+/// Describes how the charging screen ended.
+pub const RunResult = enum {
+    /// Continues launcher startup without requesting poweroff.
+    normal,
+    /// Requests the retained worker to complete poweroff.
+    poweroff_requested,
+};
+
+const monotonicNs = clock.monotonicNs;
+
+fn requestChargingPowerOff() daemon.PowerOffRequestError!RunResult {
+    try daemon.requestPowerOff();
+    return .poweroff_requested;
+}
+
+const RunError = daemon.PowerOffRequestError || daemon.PoweroffWaitError;
+
+fn chargingPoweroffResult(result: daemon.PowerWorkerPollResult) ?RunResult {
+    return switch (result) {
+        .running => null,
+        .poweroff_started => .poweroff_requested,
+    };
+}
+
+fn pollPoweroff(worker: *daemon.PowerWorker) RunError!?RunResult {
+    return chargingPoweroffResult(try worker.pollPoweroff());
+}
+
+/// Runs charging UI and updates framebuffer.
+pub fn run(
+    allocator: std.mem.Allocator,
+    io: std.Io,
+    sfc: *z2d.Surface,
+    fd_int: i32,
+    in_fd_int: i32,
+    db_enabled: bool,
+    db_page: *u1,
+    display: *device.device_display,
+    theme_bg: u32,
+    theme_fg: u32,
+    theme_accent: u32,
+    power_worker: *daemon.PowerWorker,
+    layout: Layout,
+) RunError!RunResult {
+    if (!tmpfs.readCharging()) return .normal;
+
+    var ch_pct: u8 = tmpfs.readBattery();
+
+    var idle_timer = idle.IdleTimer.init(@as(i64, @intCast(monotonicNs())));
+
+    while (true) {
+        if (try pollPoweroff(power_worker)) |result| return result;
+        const now: i64 = @as(i64, @intCast(monotonicNs()));
+
+        charging_render.drawFrame(allocator, io, sfc, layout, ch_pct, idle_timer.warning_active, theme_bg, theme_fg, theme_accent) catch return .normal;
+
+        {
+            if (!db_enabled) input.waitForVsync(fd_int);
+            const pixels = std.mem.bytesAsSlice(u32, std.mem.sliceAsBytes(sfc.image_surface_argb.buf));
+            display.presentShared(@alignCast(pixels), db_page) catch {};
+        }
+
+        {
+            switch (idle_timer.step(now)) {
+                .noop, .enter_warning, .cancel_warning => {},
+                .power_off => return requestChargingPowerOff(),
+            }
+        }
+
+        const ch_pr = input.pollInput(in_fd_int, 250);
+        if (ch_pr > 0) {
+            var ch_ev: input.InputEvent = undefined;
+            const ch_n: isize = @bitCast(linux.read(in_fd_int, @ptrCast(&ch_ev), @sizeOf(input.InputEvent)));
+            if (ch_n == @as(isize, @intCast(@sizeOf(input.InputEvent)))) {
+                if (ch_ev.type == input.EV_KEY) {
+                    idle_timer.noteActivity(now);
+                }
+                if (ch_ev.type == input.EV_KEY and ch_ev.value == input.EV_KEY_DOWN and buttons.fromKeycode(ch_ev.code) == .start) {
+                    input.drainInput(in_fd_int);
+                    break;
+                }
+            }
+        }
+
+        if (!tmpfs.readCharging()) {
+            return requestChargingPowerOff();
+        }
+        ch_pct = tmpfs.readBattery();
+    }
+
+    return .normal;
+}
+
+comptime {
+    if (!@hasDecl(@This(), "requestChargingPowerOff")) {
+        @compileError("charging screen must route poweroff through the daemon worker");
+    }
+    const return_type = @typeInfo(@TypeOf(run)).@"fn".return_type.?;
+    switch (@typeInfo(return_type)) {
+        .error_union => |info| if (info.payload != RunResult) {
+            @compileError("charging screen must return RunResult");
+        },
+        else => @compileError("charging screen must propagate poweroff request errors"),
+    }
+}
+
+const ModuleTestOwner = @This();
+
+/// Exposes required internals only to regression test builds.
+pub const TestAccess = if (@import("builtin").is_test) struct {
+    /// Provides the original declaration for regression tests.
+    pub const chargingPoweroffResult = ModuleTestOwner.chargingPoweroffResult;
+} else struct {};

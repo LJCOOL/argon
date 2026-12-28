@@ -23,3 +23,6 @@
 	path = cores/beetle_supafaust
 	url = https://github.com/LJCOOL/supafaust.git
 	branch = argon
+[submodule "vendor/libretro-common"]
+	path = vendor/libretro-common
+	url = https://github.com/libretro/libretro-common.git

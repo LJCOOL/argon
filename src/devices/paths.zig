@@ -1,0 +1,63 @@
+//! Owns shared storage and transient-state paths.
+
+/// Identifies the mounted SD-card root.
+pub const sdcard_path = "/mnt/SDCARD";
+/// Identifies the ROM collection directory.
+pub const roms_path = sdcard_path ++ "/Roms";
+/// Holds user system packages dropped onto the SD card.
+pub const systems_user_path = sdcard_path ++ "/Systems";
+/// Holds user themes added to the SD card root.
+pub const themes_user_file = sdcard_path ++ "/themes.toml";
+/// Holds per-system overlay overrides in `<TAG>/<W>x<H>.<mode>.png` files.
+pub const overlays_user_path = sdcard_path ++ "/Overlays";
+/// Identifies the saved-game directory.
+pub const saves_path = sdcard_path ++ "/Saves";
+/// Identifies the savestate directory.
+pub const savestates_path = sdcard_path ++ "/.data/savestates";
+/// Identifies the BIOS directory.
+pub const bios_path = sdcard_path ++ "/Bios";
+/// Identifies the launcher log directory.
+pub const logs_path = sdcard_path ++ "/.logs";
+/// Identifies the Argon data directory.
+pub const data_path = sdcard_path ++ "/.data";
+
+/// Identifies the transient emulator PID file.
+pub const emulator_pid_file = "/tmp/argon-emulator.pid";
+/// Marks that the runner has saved and is ready for the device to suspend.
+pub const sleep_ready_tmpfs_path = "/tmp/argon-sleep-ready";
+/// Identifies the transient launcher singleton lock.
+pub const launcher_lock_path = "/tmp/argon-launcher.lock";
+/// Identifies the shutdown-request publication lock.
+pub const shutdown_request_lock_path = "/tmp/argon-shutdown-request.lock";
+/// Identifies transient brightness state.
+pub const brightness_tmpfs_path = "/tmp/argon-brightness";
+/// Identifies transient volume state.
+pub const volume_tmpfs_path = "/tmp/argon-volume";
+/// Identifies transient battery state.
+pub const battery_tmpfs_path = "/tmp/argon-battery";
+/// Identifies transient charging state.
+pub const charging_tmpfs_path = "/tmp/argon-charging";
+/// Identifies transient internal-mute state.
+pub const internal_audio_mute_tmpfs_path = "/tmp/argon-internal-audio-mute";
+
+/// Identifies the transient shutdown request.
+pub const shutdown_requested_tmpfs_path = "/tmp/argon-shutdown-requested";
+/// Identifies the shutdown-request staging path.
+pub const shutdown_requested_staging_tmpfs_path = "/tmp/argon-shutdown-requested.tmp";
+
+/// Identifies the last-game persistence file.
+pub const last_game_path = data_path ++ "/last_game";
+/// Identifies the latest-autosave persistence file.
+pub const last_autosave_path = data_path ++ "/last_autosave";
+/// Identifies the recents persistence file.
+pub const recents_path = data_path ++ "/recents";
+
+/// Returns the saved-level file for `name`, suffixed with the device's storage tag when it has one.
+pub fn levelPath(comptime name: []const u8, comptime tag: ?[]const u8) [:0]const u8 {
+    return data_path ++ "/" ++ name ++ if (tag) |t| "-" ++ t else "";
+}
+
+/// Returns the settings key that stores a device's UI scale.
+pub fn uiScaleKey(comptime tag: ?[]const u8) []const u8 {
+    return "ui_scale" ++ if (tag) |t| "_" ++ t else "";
+}

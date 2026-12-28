@@ -1,0 +1,123 @@
+//! Defines TrimUI Brick (TG3040) hardware paths.
+
+const Config = @import("../config.zig");
+const evdev = @import("../linux_input/evdev.zig");
+const paths = @import("../paths.zig");
+const identity = @import("identity.zig");
+
+/// Supplies the TrimUI Brick hardware configuration.
+pub const config = Config.DeviceConfig{
+    .screen_width = 1024,
+    .screen_height = 768,
+    .default_ui_scale = 3,
+    .bytes_per_pixel = 4,
+    .fb_device = "/dev/fb0",
+    // The merged "Argon Input" device that `input.start` publishes.
+    .input_device = "/tmp/argon-input",
+    .panel_orientation = .upright,
+    .device_display_name = identity.display_name,
+    .capabilities = .{
+        .headphone_jack = true,
+        .speaker_amp = false,
+        .lid_sensor = false,
+        .overclock = false,
+        .rgb_lights = true,
+        .suspend_to_ram = true,
+    },
+
+    // Triggers and the d-pad are BTN_TL2/BTN_TR2 and BTN_DPAD_*; the input adapter emits them from the analog axes and hats.
+    .KEY_L = 310,
+    .KEY_L2 = 312,
+    .KEY_R2 = 313,
+    .KEY_R = 311,
+    .KEY_VOL_UP = 115,
+    .KEY_VOL_DOWN = 114,
+    .KEY_MENU = 316,
+    .KEY_UP = 544,
+    .KEY_RIGHT = 547,
+    .KEY_DOWN = 545,
+    .KEY_LEFT = 546,
+    .KEY_X = 308,
+    .KEY_A = 305,
+    .KEY_B = 304,
+    .KEY_Y = 307,
+    .KEY_SELECT = 314,
+    .KEY_START = 315,
+    .KEY_POWER = 116,
+};
+
+/// Identifies the device.
+pub const id = identity.id;
+/// Names the release profile this build belongs to.
+pub const profile_id = identity.profile_id;
+
+/// Is empty: the Brick has no lid sensor.
+pub const hall_sensor_sysfs = "";
+
+/// Identifies the Brick ALSA card directory.
+pub const alsa_card_dir = "/proc/asound";
+
+/// Is empty: the Brick has no power-management test executable.
+pub const axp_test_path = "";
+
+/// Names the device for diagnostics.
+pub const device_display_name: []const u8 = identity.display_name;
+
+/// Exposes inert clock controls; the Brick has no SigmaStar PLL.
+pub const cpu_clock = @import("../common/no_overclock.zig");
+
+/// Does nothing: the Brick speaker needs no amplifier enable.
+pub fn enableSpeakerAmp() void {}
+
+/// Names the battery charge file (percent).
+pub const battery_capacity_path = "/sys/class/power_supply/axp2202-battery/capacity";
+/// Receives "mem" to suspend to RAM.
+pub const suspend_state_path = "/sys/power/state";
+/// Names the battery status file ("Charging", "Discharging", "Full", ...).
+pub const battery_status_path = "/sys/class/power_supply/axp2202-battery/status";
+
+const jack = @import("../linux_input/jack.zig").Jack(evdev.SystemOps, .{ .name = "audiocodec sunxi Audio Jack", .inverted = false });
+/// Reads the jack switch; null when the jack device or its switch state is unreadable.
+pub const readHeadphonePlugged = jack.read;
+
+/// Keeps Brick brightness apart from the Flip's on a shared card.
+pub const brightness_persist_path = paths.levelPath("brightness", identity.storage_tag);
+/// Keeps Brick volume apart from the Flip's on a shared card.
+pub const volume_persist_path = paths.levelPath("volume", identity.storage_tag);
+
+/// Keeps the Brick UI scale apart from the Flip's in the shared settings file.
+pub const ui_scale_setting_key = paths.uiScaleKey(identity.storage_tag);
+
+/// Re-exports the held-key query.
+pub const isKeyHeld = @import("../linux_input/held_key.zig").isKeyHeld;
+
+/// Merges the Brick input devices into one device at `config.input_device`.
+pub const input = struct {
+    const merger = @import("../linux_input/input_merger.zig");
+    const brick_layout = @import("input_layout.zig");
+
+    /// Starts the merger with the Brick's sources and key codes.
+    pub fn start() error{InputUnavailable}!void {
+        return merger.start(brick_layout.layout);
+    }
+};
+
+/// Has no hardware rotator: the Brick panel is upright.
+pub fn displayRotator() ?@import("../display/display.zig").Rotator {
+    return null;
+}
+
+/// Has no analog sticks.
+pub const sticks = @import("../common/no_sticks.zig");
+/// Maps fbdev in every display; only the launcher presenter has a layer of its own, which `take` asks back.
+pub const shared_screen = struct {
+    const none = @import("../common/no_shared_screen.zig");
+    pub const current = none.current;
+    pub const use = none.use;
+    pub const close = none.close;
+    /// Asks the launcher's GPU presenter to put its frame back into fb0.
+    pub const take = @import("hand_back.zig").take;
+};
+
+/// Selects the presenters, audio output and artwork memory.
+pub const outputs = @import("outputs.zig");

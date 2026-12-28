@@ -1,0 +1,103 @@
+//! Handles console navigation and screen transitions.
+
+const std = @import("std");
+const input_mod = @import("input");
+const buttons = input_mod.buttons;
+const screen_mod = @import("screen");
+const browse = @import("browse");
+const log = @import("log");
+const recents = @import("recents");
+const ctx_mod = @import("../../ctx.zig");
+
+const Ctx = ctx_mod.Ctx;
+const Intent = ctx_mod.Intent;
+
+const ConsoleListState = @FieldType(screen_mod.Screen, "console_list");
+
+/// Clamps selection; failures return null.
+pub fn handle(ctx: *Ctx, payload: *ConsoleListState, event: input_mod.InputEvent) ?Intent {
+    switch (buttons.fromKeycode(event.code)) {
+        .up => {
+            if (payload.selected > 0) {
+                const previous_scroll = payload.scroll;
+                payload.selected -= 1;
+                ctx.noteMarquee();
+                if (payload.selected < payload.scroll) payload.scroll = payload.selected;
+                if (payload.scroll != previous_scroll) ctx.settleTo(payload.selected) else ctx.snapTo(payload.selected);
+            }
+        },
+        .down => {
+            if (payload.selected + 1 < payload.consoles.len) {
+                const previous_scroll = payload.scroll;
+                payload.selected += 1;
+                ctx.noteMarquee();
+                if (payload.selected >= payload.scroll + ctx.max_visible) payload.scroll += 1;
+                if (payload.scroll != previous_scroll) ctx.settleTo(payload.selected) else ctx.snapTo(payload.selected);
+            }
+        },
+        .a => {
+            if (payload.selected < payload.consoles.len) {
+                const console = payload.consoles[payload.selected];
+                log.info("KEY_A: buildRomList start");
+                const roms = browse.buildRomList(ctx.allocator, ctx.io, console.rom_path, ctx.systems, console.system) catch |e| {
+                    var err_buf: [128]u8 = undefined;
+                    const err_msg = std.fmt.bufPrint(&err_buf, "buildRomList failed: {}", .{e}) catch @constCast("buildRomList failed");
+                    log.err(err_msg);
+                    ctx.banner_msg = "Failed to load ROM list";
+                    return null;
+                };
+                log.info("KEY_A: buildRomList done");
+
+                ctx.current_pos = 0.0;
+                ctx.target_pos = 0.0;
+
+                return .{
+                    .navigate = screen_mod.Screen{
+                        .rom_browse = .{
+                            .consoles = payload.consoles,
+                            .console_selected = payload.selected,
+                            .console_scroll = payload.scroll,
+                            .roms = roms,
+                            .roms_owned = true,
+                            .selected = 0,
+                            .scroll = 0,
+                            .is_recents = false,
+                        },
+                    },
+                };
+            }
+        },
+        .y => {
+            if (!(ctx.recents_roms.len > 0)) return null;
+
+            const recents_copy = recents.dupeRecentsList(ctx.allocator, ctx.recents_roms) catch |e| {
+                var err_buf: [128]u8 = undefined;
+                const err_msg = std.fmt.bufPrint(&err_buf, "recents copy failed: {}", .{e}) catch @constCast("recents copy failed");
+                log.err(err_msg);
+                ctx.banner_msg = "Failed to load recents";
+                return null;
+            };
+
+            ctx.current_pos = 0.0;
+            ctx.target_pos = 0.0;
+
+            return .{
+                .navigate = screen_mod.Screen{
+                    .rom_browse = .{
+                        .consoles = payload.consoles,
+                        .console_selected = payload.selected,
+                        .console_scroll = payload.scroll,
+                        .roms = recents_copy,
+                        .roms_owned = true,
+                        .selected = 0,
+                        .scroll = 0,
+                        .is_recents = true,
+                    },
+                },
+            };
+        },
+        .b => {},
+        else => {},
+    }
+    return null;
+}

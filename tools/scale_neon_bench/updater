@@ -1,0 +1,35 @@
+#!/bin/sh
+# Runs the NEON scaler harness at boot, logs results to the card, then powers off.
+ROOT=/mnt/SDCARD
+HERE=$ROOT/.tmp_update
+LOG=$ROOT/.logs/scale-neon-bench.log
+export LD_LIBRARY_PATH=/lib:/config/lib:/customer/lib
+
+mkdir -p "$ROOT/.logs"
+killall updateui 2>/dev/null || :
+CPU=/sys/devices/system/cpu/cpu0/cpufreq
+# Pin the governor so runs compare at one clock.
+echo performance > "$CPU/scaling_governor" 2>/dev/null || :
+{
+    echo "== $(date) $(uname -a)"
+    echo "governor=$(cat "$CPU/scaling_governor" 2>/dev/null) khz=$(cat "$CPU/scaling_cur_freq" 2>/dev/null)"
+    "$HERE/scale_neon_harness"
+    echo "correctness exit=$?"
+    for pass in 1 2 3; do
+        echo "-- bench pass $pass"
+        "$HERE/scale_neon_harness" bench
+    done
+    # Optional reference build interleaved for same-boot comparison.
+    if [ -x "$HERE/scale_neon_harness_ref" ]; then
+        for pass in 1 2 3; do
+            echo "-- ref pass $pass"
+            "$HERE/scale_neon_harness_ref" bench
+            echo "-- new pass $pass"
+            "$HERE/scale_neon_harness" bench
+        done
+    fi
+    echo "after khz=$(cat "$CPU/scaling_cur_freq" 2>/dev/null)"
+    echo "== done"
+} >> "$LOG" 2>&1
+sync
+busybox poweroff || poweroff
