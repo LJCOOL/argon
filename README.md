@@ -240,9 +240,9 @@ examples of high-quality handheld experiences.
 
 Argon's own files are under the [GNU GPL, version 3](LICENSE), with an
 [exception](LICENSE-EXCEPTION.md) that allows loading libretro cores under any
-license. Releases up to v1.2.1 stay under the MIT license.
+license.
 
-Each core keeps its own license:
+### Core licenses
 
 | Core | Systems | License | Source |
 |------|---------|---------|--------|
@@ -254,7 +254,7 @@ Each core keeps its own license:
 | PCSX ReARMed | PS1 | GPL-2.0 | [LJCOOL/pcsx_rearmed](https://github.com/LJCOOL/pcsx_rearmed) |
 | libretro-common | all | MIT | [libretro/libretro-common](https://github.com/libretro/libretro-common) |
 
-Other third-party parts:
+### Other licenses
 
 | Part | License |
 |------|---------|
@@ -264,7 +264,3 @@ Other third-party parts:
 | Roboto | Apache-2.0 |
 | [Kernel modules](https://github.com/LJCOOL/argon-miyoo-modules) | GPL |
 | Flip clock code, adapted from the Miyoo SDL port | zlib |
-
-Every release carries the core, font, z2d and stb texts, and those of the
-libraries inside each core, under `licenses/`
-in its runtime image. The zlib notice is in the source file.
