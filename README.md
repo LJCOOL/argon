@@ -53,6 +53,7 @@ with almost nothing to react with, so it stays stable by nature. Stability is th
 
 - Miyoo Mini Flip
 - TrimUI Brick
+- Magicx XU Mini M (needs an [extra install step](#magicx-xu-mini-m))
 
 ## Installation
 
@@ -64,11 +65,32 @@ with almost nothing to react with, so it stays stable by nature. Stability is th
    folder for every system.
 5. Copy BIOS files into `Bios/`. PS1 requires one.
 6. Insert the card and power on the device. The first boot installs
-   `argon.zip`.
+   `argon.zip`. On the Magicx XU Mini M, follow the steps below instead.
 
 > [!NOTE]
 > Updating does not need `argon-seed.zip`. Copy the new `argon.zip` to the
 > root of the card.
+
+### Magicx XU Mini M
+
+The XU Mini M starts its stock firmware from the card in TF1, so Argon needs a
+small boot hook there. Install it once per device, from the stock firmware:
+
+1. Prepare the Argon card with steps 1 to 5 above. Use a separate card and
+   leave the stock card in TF1.
+2. Insert the Argon card into TF2 and power on. The stock firmware starts.
+3. In the stock system settings, enable Rom management for TF2. This makes
+   `Install Argon` on the Argon card appear in Ports.
+4. Open Ports and run `Install Argon`. It adds `post-sysroot.sh` to the stock
+   card and reboots.
+5. Argon starts and installs `argon.zip`.
+
+From then on the device starts Argon whenever the Argon card is in TF2, and the
+stock firmware when it is not. Repeat steps 2 to 5 if you reflash or
+replace the stock card. To remove the hook, delete `post-sysroot.sh` from the stock card's
+boot partition.
+
+If the install fails, see `.logs/argon-xu-install.log` on the Argon card.
 
 ## Building
 
@@ -136,8 +158,8 @@ Each system has at most one overlay per screen-size mode, found by filename:
 <width>x<height>.integer.png    # Integer and Overscale
 ```
 
-Width and height are the device's rendering size (Miyoo Mini Flip: `752x560`, TrimUI Brick: `1024x768`)
-and must match exactly.
+Width and height are the device's rendering size (Miyoo Mini Flip: `752x560`, TrimUI Brick: `1024x768`,
+Magicx XU Mini M: `640x480`) and must match exactly.
 
 Argon's built-in overlays contain no logos or other copyrighted artwork.
 
