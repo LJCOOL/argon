@@ -130,7 +130,6 @@ pub fn displayRotator() ?@import("../display/display.zig").Rotator {
 
 const drm_screen = @import("drm_screen.zig");
 const hand_back = @import("../hand_back.zig");
-const fb_mod = @import("fb");
 
 /// Tracks the process-wide DRM screen: opened on first use, never retried after a failure.
 pub const ScreenState = enum { untried, active, unavailable };
@@ -164,7 +163,6 @@ pub const shared_screen = struct {
     /// Blanks the fbdev page and hands scanout back to it, then frees the DRM screen; no-op when inactive.
     pub fn close() void {
         if (screen_state != .active) return;
-        clearFbdev();
         screen.close();
         screen_state = .unavailable;
     }
@@ -187,22 +185,6 @@ fn signalOwner(context: *anyopaque) bool {
 fn sleepMs(_: *anyopaque, ms: u32) void {
     const req: linux.timespec = .{ .sec = 0, .nsec = @intCast(ms * 1_000_000) };
     _ = linux.nanosleep(&req, null);
-}
-
-/// Clears fbdev's page to black so no stale frame shows when scanout returns to it.
-fn clearFbdev() void {
-    // display-owner-exception: the XU device module blanks fbdev before handing scanout back from DRM
-    const raw = linux.open(config.fb_device, .{ .ACCMODE = .RDWR, .CLOEXEC = true }, 0);
-    if (@as(isize, @bitCast(raw)) < 0) return;
-    const fd: i32 = @intCast(raw);
-    defer _ = linux.close(fd);
-    var fixed: fb_mod.FbFixScreenInfo = undefined;
-    if (@as(isize, @bitCast(linux.ioctl(fd, fb_mod.FBIOGET_FSCREENINFO, @intFromPtr(&fixed)))) < 0 or fixed.smem_len == 0) return;
-    const map = linux.mmap(null, fixed.smem_len, .{ .READ = true, .WRITE = true }, .{ .TYPE = .SHARED }, fd, 0);
-    if (map >= @import("std").math.maxInt(usize) - 4095) return;
-    const bytes: [*]u8 = @ptrFromInt(map);
-    @memset(bytes[0..fixed.smem_len], 0);
-    _ = linux.munmap(bytes, fixed.smem_len);
 }
 
 /// Selects the presenters, audio output and artwork memory.

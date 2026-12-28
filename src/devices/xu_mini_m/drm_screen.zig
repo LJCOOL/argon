@@ -7,6 +7,7 @@ const linux = std.os.linux;
 const fb_mod = @import("fb");
 const display = @import("../display/display.zig");
 const abi = @import("drm_abi.zig");
+const config = @import("device.zig").config;
 
 pub const Fb = display.Fb;
 
@@ -24,6 +25,8 @@ pub const Ops = struct {
     /// Waits for a flip-complete event; false on timeout or error. Other events are skipped.
     waitFlipFn: *const fn (*anyopaque, fd: i32, timeout_ms: u32) bool,
     closeFn: *const fn (*anyopaque, fd: i32) void,
+    /// Blanks the fbdev framebuffer.
+    clearFbdevFn: *const fn (*anyopaque) isize,
     logFn: *const fn (*anyopaque, message: []const u8) void,
 };
 
@@ -71,6 +74,9 @@ pub const DrmScreen = struct {
             page_count, self.crtc_id, self.connector_id, self.mode.hdisplay, self.mode.vdisplay, self.mode.vrefresh,
         }) catch "xu drm: active";
         ops.logFn(ops.context, line);
+        // Whatever was on screen before is still in fbdev, and the kernel shows fbdev again when this
+        // process ends, even killed. Blanked here, where it is off the panel, no exit can reveal it.
+        self.clearFbdev();
         return self;
     }
 
@@ -203,10 +209,21 @@ pub const DrmScreen = struct {
         return .{ .context = self, .getVarFn = getVar, .panFn = pan, .mapped = self.mapped(), .line_length = self.pitch };
     }
 
-    /// Shows the fbdev framebuffer again and frees every DRM resource.
+    /// Blanks the fbdev framebuffer, shows it again and frees every DRM resource.
     pub fn close(self: *DrmScreen) void {
-        if (self.fbdev_fb != 0 and self.fd >= 0) _ = self.setCrtc(self.fbdev_fb);
+        self.clearFbdev();
+        if (self.fbdev_fb != 0 and self.fd >= 0) self.logFailure("restored", self.setCrtc(self.fbdev_fb));
         self.release();
+    }
+
+    fn clearFbdev(self: *DrmScreen) void {
+        self.logFailure("blanked", self.ops.clearFbdevFn(self.ops.context));
+    }
+
+    fn logFailure(self: *DrmScreen, what: []const u8, rc: isize) void {
+        if (rc >= 0) return;
+        var buf: [64]u8 = undefined;
+        self.ops.logFn(self.ops.context, std.fmt.bufPrint(&buf, "xu drm: fbdev not {s} errno={d}", .{ what, -rc }) catch return);
     }
 
     fn getVar(context: *anyopaque, out: *fb_mod.FbVarScreenInfo) bool {
@@ -253,6 +270,7 @@ pub const DrmScreen = struct {
             .unmapFn = sysUnmap,
             .waitFlipFn = sysWaitFlip,
             .closeFn = sysClose,
+            .clearFbdevFn = sysClearFbdev,
             .logFn = sysLog,
         };
     }
@@ -362,6 +380,23 @@ pub fn containsFlip(events: []const u8) bool {
 
 fn sysClose(_: *anyopaque, fd: i32) void {
     _ = linux.close(fd);
+}
+
+fn sysClearFbdev(_: *anyopaque) isize {
+    // display-owner-exception: the DRM screen blanks fbdev, which its own pages cover
+    const opened = result(linux.open(config.fb_device, .{ .ACCMODE = .RDWR, .CLOEXEC = true }, 0));
+    if (opened < 0) return opened;
+    const fd: i32 = @intCast(opened);
+    defer _ = linux.close(fd);
+    var fixed: fb_mod.FbFixScreenInfo = undefined;
+    const rc = result(linux.ioctl(fd, fb_mod.FBIOGET_FSCREENINFO, @intFromPtr(&fixed)));
+    if (rc < 0) return rc;
+    const map = result(linux.mmap(null, fixed.smem_len, .{ .READ = true, .WRITE = true }, .{ .TYPE = .SHARED }, fd, 0));
+    if (map < 0) return map;
+    const bytes: [*]u8 = @ptrFromInt(@as(usize, @intCast(map)));
+    @memset(bytes[0..fixed.smem_len], 0);
+    _ = linux.munmap(bytes, fixed.smem_len);
+    return 0;
 }
 
 fn sysLog(_: *anyopaque, message: []const u8) void {

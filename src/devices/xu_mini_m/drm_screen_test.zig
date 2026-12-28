@@ -20,12 +20,16 @@ const Call = union(enum) {
     unmap: struct { addr: usize, len: usize },
     wait: u32,
     close: i32,
+    clear_fbdev,
 };
 
 const FakeDrm = struct {
     fail: ?subject.Step = null,
     flip_rc: isize = 0,
     flip_event: bool = true,
+    clear_rc: isize = 0,
+    /// Fails SETCRTC calls that show the fbdev framebuffer.
+    restore_rc: isize = 0,
     /// Result of SET_MASTER calls after open succeeded.
     retake_rc: isize = 0,
     opened: bool = false,
@@ -121,6 +125,7 @@ const FakeDrm = struct {
             abi.DRM_IOCTL_MODE_SETCRTC => {
                 if (self.fail == .setcrtc) return -22;
                 const c: *const abi.DrmCrtc = @ptrFromInt(arg);
+                if (c.fb_id == 69 and self.restore_rc < 0) return self.restore_rc;
                 self.last_setcrtc = c.*;
                 self.setcrtc_connector = if (c.count_connectors == 1) @as(*const u32, @ptrFromInt(c.set_connectors_ptr)).* else 0;
             },
@@ -173,6 +178,12 @@ const FakeDrm = struct {
         self.open_fd = false;
     }
 
+    fn clearFbdevFn(ctx: *anyopaque) isize {
+        const self = of(ctx);
+        self.record(.clear_fbdev);
+        return self.clear_rc;
+    }
+
     fn logFn(ctx: *anyopaque, message: []const u8) void {
         const self = of(ctx);
         @memcpy(self.log[0..message.len], message);
@@ -189,6 +200,7 @@ const FakeDrm = struct {
             .unmapFn = unmapFn,
             .waitFlipFn = waitFlipFn,
             .closeFn = closeFn,
+            .clearFbdevFn = clearFbdevFn,
             .logFn = logFn,
         };
     }
@@ -342,6 +354,7 @@ test "close restores fbdev and frees buffers" {
     screen.close();
     const got = fake.calls[start..fake.n];
     const want = [_]Call{
+        .clear_fbdev,
         .{ .ioctl = abi.DRM_IOCTL_MODE_SETCRTC },
         .{ .ioctl = abi.DRM_IOCTL_MODE_RMFB },
         .{ .ioctl = abi.DRM_IOCTL_MODE_RMFB },
@@ -359,6 +372,39 @@ test "close restores fbdev and frees buffers" {
     try std.testing.expectEqual(@as(u32, 66), fake.setcrtc_connector);
     try std.testing.expectEqual(@as(i32, 0), fake.live_dumbs);
     try std.testing.expectEqual(@as(i32, 0), fake.live_fbs);
+}
+
+test "open blanks fbdev once the panel has left it" {
+    // The kernel shows fbdev again by itself when the launcher dies without closing the screen.
+    var fake = FakeDrm{};
+    var screen = try subject.DrmScreen.open(fake.ops());
+    defer screen.close();
+    try std.testing.expectEqual(Call{ .ioctl = abi.DRM_IOCTL_MODE_SETCRTC }, fake.calls[fake.n - 2]);
+    try std.testing.expectEqual(Call.clear_fbdev, fake.calls[fake.n - 1]);
+}
+
+test "a failed open leaves the picture on fbdev" {
+    for (std.enums.values(subject.Step)) |step| {
+        var fake = FakeDrm{ .fail = step };
+        try std.testing.expectError(error.Unavailable, subject.DrmScreen.open(fake.ops()));
+        for (fake.calls[0..fake.n]) |c| try std.testing.expect(c != .clear_fbdev);
+    }
+}
+
+test "a failed blank is logged and does not stop the screen" {
+    var fake = FakeDrm{ .clear_rc = -12 };
+    var screen = try subject.DrmScreen.open(fake.ops());
+    defer screen.close();
+    try std.testing.expectEqualStrings("xu drm: fbdev not blanked errno=12", fake.logged());
+}
+
+test "a failed restore is logged and still frees everything" {
+    var fake = FakeDrm{ .restore_rc = -16 };
+    var screen = try subject.DrmScreen.open(fake.ops());
+    screen.close();
+    try std.testing.expectEqualStrings("xu drm: fbdev not restored errno=16", fake.logged());
+    try std.testing.expectEqual(@as(i32, 0), fake.live_fbs);
+    try std.testing.expect(!fake.open_fd);
 }
 
 test "only flip-complete events count" {
