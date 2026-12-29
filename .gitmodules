@@ -26,3 +26,7 @@
 [submodule "vendor/libretro-common"]
 	path = vendor/libretro-common
 	url = https://github.com/libretro/libretro-common.git
+[submodule "cores/dsperate"]
+	path = cores/dsperate
+	url = https://github.com/LJCOOL/DSperate.git
+	branch = argon
