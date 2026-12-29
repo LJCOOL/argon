@@ -826,6 +826,18 @@ pub fn handleSaveStateOpenEvent(
     return true;
 }
 
+/// Steps brightness and queues its on-screen level, except while a card covers the game.
+fn stepBrightness(s: *State, sign: i32) void {
+    // Set without Menu held, this would swallow the next Menu tap.
+    if (s.menu_held) s.menu_vol_used = true;
+    const level = switch (vol_brt.adjustBrightness(sign)) {
+        .changed => |level| level,
+        .unchanged => vol_brt.currentBrightnessPercent(),
+        .failed => return,
+    };
+    if (!modalActive(s)) s.pending_brightness = level;
+}
+
 /// C callback that drains Linux key events and queues protected actions.
 pub fn inputPollCallback() callconv(.c) void {
     const s = bound orelse return;
@@ -926,6 +938,11 @@ pub fn inputPollCallback() callconv(.c) void {
             continue;
         }
 
+        if (input.brightnessKeyStep(ev, device.config.KEY_BRIGHTNESS_UP, device.config.KEY_BRIGHTNESS_DOWN)) |step| {
+            stepBrightness(s, step);
+            continue;
+        }
+
         if (modalActive(s)) {
             if (buttons.fromKeycode(ev.code) == .l1 and isSuppressedKey(s, ev.code, ev.value)) continue;
             if (handleDevRecordEvent(s, ev.code, ev.value, dev_screenshot.devModeEnabled())) continue;
@@ -1010,12 +1027,7 @@ pub fn inputPollCallback() callconv(.c) void {
 
         switch (input.classifySystemChord(ev, s.menu_held, chord_codes, false)) {
             .brightness => |sign| {
-                s.menu_vol_used = true;
-                switch (vol_brt.adjustBrightness(sign)) {
-                    .changed => |level| s.pending_brightness = level,
-                    .unchanged => s.pending_brightness = vol_brt.currentBrightnessPercent(),
-                    .failed => {},
-                }
+                stepBrightness(s, sign);
                 continue;
             },
             .volume => |sign| switch (vol_brt.adjustVolume(sign)) {

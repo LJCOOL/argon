@@ -1637,3 +1637,66 @@ test "a right stick held as the cheats menu closes leaves no direction pressed o
     try h.feed(&.{ chordKey(stick_keys.right.down, EV_KEY_UP), chordKey(device.config.KEY_DOWN, EV_KEY_DOWN) });
     try std.testing.expectEqual(DOWN_BIT, h.st.button_state);
 }
+
+const bright_up = device.config.KEY_BRIGHTNESS_UP.?;
+const bright_down = device.config.KEY_BRIGHTNESS_DOWN.?;
+
+test "brightness keys step brightness in a game and never reach the core" {
+    var h: ChordHarness = undefined;
+    h.st = .{};
+    try h.begin();
+    defer h.end();
+
+    try h.feed(&.{ chordKey(bright_up, EV_KEY_DOWN), chordKey(bright_up, 2) });
+    try std.testing.expectEqual(@as(?u8, 70), consumePendingBrightness(&h.st));
+    try h.feed(&.{ chordKey(bright_up, EV_KEY_UP), chordKey(bright_down, EV_KEY_DOWN) });
+    try std.testing.expectEqual(@as(?u8, 60), consumePendingBrightness(&h.st));
+    try std.testing.expectEqual(@as(u32, 0), h.st.button_state);
+    try std.testing.expectEqual(@as(u8, 5), vol_brt.vol_speaker);
+}
+
+test "a brightness key marks the Menu press used only while Menu is held" {
+    var h: ChordHarness = undefined;
+    h.st = .{};
+    try h.begin();
+    defer h.end();
+
+    try h.feed(&.{ chordKey(bright_up, EV_KEY_DOWN), chordKey(bright_up, EV_KEY_UP) });
+    try std.testing.expect(!h.st.menu_vol_used);
+    try h.feed(&.{ chordKey(device.config.KEY_MENU, EV_KEY_DOWN), chordKey(device.config.KEY_MENU, EV_KEY_UP) });
+    try std.testing.expect(!h.st.menu_vol_used);
+    try h.feed(&.{ chordKey(device.config.KEY_MENU, EV_KEY_DOWN), chordKey(bright_down, EV_KEY_DOWN) });
+    try std.testing.expect(h.st.menu_vol_used);
+}
+
+test "brightness keys show the level again at both ends" {
+    var h: ChordHarness = undefined;
+    h.st = .{};
+    try h.begin();
+    defer h.end();
+
+    vol_brt.br_level = 0;
+    try h.feed(&.{chordKey(bright_down, EV_KEY_DOWN)});
+    try std.testing.expectEqual(@as(?u8, 0), consumePendingBrightness(&h.st));
+    vol_brt.br_level = 10;
+    try h.feed(&.{chordKey(bright_up, EV_KEY_DOWN)});
+    try std.testing.expectEqual(@as(?u8, 100), consumePendingBrightness(&h.st));
+}
+
+test "brightness keys work in the Save States and Cheats cards without a late level" {
+    inline for (.{ subject.setSaveStateMenuActive, subject.setCheatMenuActive }) |setActive| {
+        var h: ChordHarness = undefined;
+        h.st = .{};
+        try h.begin();
+        defer h.end();
+
+        setActive(&h.st, true);
+        try h.feed(&.{ chordKey(bright_up, EV_KEY_DOWN), chordKey(bright_up, EV_KEY_UP) });
+        try std.testing.expectEqual(@as(u8, 6), vol_brt.br_level);
+        try std.testing.expect(vol_brt.br_pending_write);
+        try std.testing.expectEqual(@as(usize, 0), h.st.save_state_menu_event_count);
+        try std.testing.expectEqual(@as(usize, 0), h.st.cheat_menu_event_count);
+        setActive(&h.st, false);
+        try std.testing.expectEqual(@as(?u8, null), consumePendingBrightness(&h.st));
+    }
+}
