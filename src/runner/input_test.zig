@@ -1700,3 +1700,32 @@ test "brightness keys work in the Save States and Cheats cards without a late le
         try std.testing.expectEqual(@as(?u8, null), consumePendingBrightness(&h.st));
     }
 }
+
+test "brightness set while a card is open is saved before the card closes" {
+    inline for (.{ subject.setSaveStateMenuActive, subject.setCheatMenuActive, subject.setSettingsOpen }) |setOpen| {
+        var h: ChordHarness = undefined;
+        h.st = .{};
+        try h.begin();
+        defer h.end();
+
+        setOpen(&h.st, true);
+        try h.feed(&.{chordKey(bright_up, EV_KEY_DOWN)});
+        try std.testing.expect(vol_brt.br_pending_write);
+        vol_brt.br_last_change_ns = vol_brt.currentMonoNs() - 500_000_000;
+        inputPollCallback();
+        try std.testing.expect(!vol_brt.br_pending_write);
+    }
+}
+
+test "brightness keys leave no late level after the settings card closes" {
+    var h: ChordHarness = undefined;
+    h.st = .{};
+    try h.begin();
+    defer h.end();
+
+    subject.setSettingsOpen(&h.st, true);
+    try h.feed(&.{chordKey(bright_up, EV_KEY_DOWN)});
+    try std.testing.expectEqual(@as(u8, 6), vol_brt.br_level);
+    subject.setSettingsOpen(&h.st, false);
+    try std.testing.expectEqual(@as(?u8, null), consumePendingBrightness(&h.st));
+}

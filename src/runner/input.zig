@@ -835,7 +835,7 @@ fn stepBrightness(s: *State, sign: i32) void {
         .unchanged => vol_brt.currentBrightnessPercent(),
         .failed => return,
     };
-    if (!modalActive(s)) s.pending_brightness = level;
+    if (!menuOpen(s)) s.pending_brightness = level;
 }
 
 /// C callback that drains Linux key events and queues protected actions.
@@ -1050,6 +1050,9 @@ pub fn inputPollCallback() callconv(.c) void {
             }
         }
     }
+
+    // The runner saves brightness only on game frames, which stop while a card is open.
+    if (menuOpen(s)) vol_brt.checkBrightnessPersist();
 
     pollSticks(s);
     advanceStylus(s);
