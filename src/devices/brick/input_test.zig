@@ -133,6 +133,18 @@ test "repeat forwards only while held" {
     try expectOut(&.{ ev(1, 305, 1), ev(1, 305, 2) }, &out);
 }
 
+test "brightness buttons pass from the gamepad and release after a drop" {
+    for ([_]u16{ 317, 318 }) |code| {
+        var tr: t.Translator = t.Translator.init(layout);
+        var out = run(&tr, .player, &.{ ev(EV_KEY, code, 1), ev(EV_KEY, code, 2), syn });
+        try expectOut(&.{ ev(1, code, 1), ev(1, code, 2), syn }, &out);
+        _ = run(&tr, .player, &.{ev(EV_SYN, 3, 0)});
+        out = .{};
+        tr.resync(.player, .{}, &out);
+        try expectOut(&.{ ev(1, code, 0), syn }, &out);
+    }
+}
+
 test "a report with nothing translated emits no SYN" {
     var tr: t.Translator = t.Translator.init(layout);
     const out = run(&tr, .player, &.{syn});

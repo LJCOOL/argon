@@ -37,6 +37,8 @@ pub const config = Config.DeviceConfig{
     // From the stock device tree's "rg351-keys" gpio-keys node.
     .KEY_VOL_UP = 115,
     .KEY_VOL_DOWN = 114,
+    .KEY_BRIGHTNESS_UP = null,
+    .KEY_BRIGHTNESS_DOWN = null,
     // BTN_TRIGGER_HAPPY1.
     .KEY_MENU = 704,
     // The merger turns the hat into these d-pad keys.

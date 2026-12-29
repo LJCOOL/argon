@@ -70,6 +70,10 @@ pub const DeviceConfig = struct {
     KEY_VOL_UP: u16,
     /// Supplies Linux keycode for volume decrease.
     KEY_VOL_DOWN: u16,
+    /// Supplies Linux keycode for brightness increase, or null when the device has no such button.
+    KEY_BRIGHTNESS_UP: ?u16,
+    /// Supplies Linux keycode for brightness decrease, or null when the device has no such button.
+    KEY_BRIGHTNESS_DOWN: ?u16,
     /// Supplies Linux keycode for menu.
     KEY_MENU: u16,
     /// Supplies Linux keycode for up.

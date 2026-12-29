@@ -40,3 +40,12 @@ test "saved settings keep their names on every device" {
         try std.testing.expectEqualStrings(case[3], case[0].ui_scale_setting_key);
     }
 }
+
+test "only the Brick has brightness keys" {
+    inline for (.{ flip, xu }) |dev| {
+        try std.testing.expectEqual(@as(?u16, null), dev.config.KEY_BRIGHTNESS_UP);
+        try std.testing.expectEqual(@as(?u16, null), dev.config.KEY_BRIGHTNESS_DOWN);
+    }
+    try std.testing.expect(brick.config.KEY_BRIGHTNESS_UP != null);
+    try std.testing.expect(brick.config.KEY_BRIGHTNESS_DOWN != null);
+}

@@ -31,6 +31,8 @@ test "brick config pins the spec values" {
     try std.testing.expectEqual(@as(u16, 316), c.KEY_MENU);
     try std.testing.expectEqual(@as(u16, 115), c.KEY_VOL_UP);
     try std.testing.expectEqual(@as(u16, 114), c.KEY_VOL_DOWN);
+    try std.testing.expectEqual(@as(?u16, 318), c.KEY_BRIGHTNESS_UP);
+    try std.testing.expectEqual(@as(?u16, 317), c.KEY_BRIGHTNESS_DOWN);
     try std.testing.expectEqual(@as(u16, 116), c.KEY_POWER);
 
     try std.testing.expectEqual(@as(u16, 544), c.KEY_UP);

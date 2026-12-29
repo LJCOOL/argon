@@ -224,7 +224,7 @@ pub const ChordCodes = struct {
 pub const SystemChord = union(enum) {
     /// Event carries no system action.
     none,
-    /// Brightness step of plus or minus one while Menu is held.
+    /// Brightness step of plus or minus one, from Menu+volume or a brightness key.
     brightness: i32,
     /// Volume step of plus or minus one while Menu is up.
     volume: i32,
@@ -234,7 +234,17 @@ pub const SystemChord = union(enum) {
     record: bool,
 };
 
-/// Classifies a key event as brightness, volume, or screenshot; ignores the Menu key and non-key events.
+/// Returns plus or minus one when a brightness key is pressed or repeats; a null key matches nothing.
+pub fn brightnessKeyStep(event: InputEvent, up: ?u16, down: ?u16) ?i32 {
+    if (event.type != EV_KEY) return null;
+    if (event.value != EV_KEY_DOWN and event.value != 2) return null;
+    if (event.code == up) return 1;
+    if (event.code == down) return -1;
+    return null;
+}
+
+/// Classifies a key event as brightness, volume, or a capture chord; ignores the Menu key and non-key events.
+/// The device's brightness keys work whether or not Menu is held.
 pub fn classifySystemChord(
     event: InputEvent,
     menu_held: bool,
@@ -242,6 +252,9 @@ pub fn classifySystemChord(
     screenshot_enabled: bool,
 ) SystemChord {
     if (event.type != EV_KEY or event.code == buttons.keycode(.menu)) return .none;
+    if (brightnessKeyStep(event, device.config.KEY_BRIGHTNESS_UP, device.config.KEY_BRIGHTNESS_DOWN)) |step| {
+        return .{ .brightness = step };
+    }
     if (menu_held and screenshot_enabled and event.code == codes.screenshot) {
         return .{ .screenshot = event.value == EV_KEY_DOWN };
     }

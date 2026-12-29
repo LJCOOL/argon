@@ -13,6 +13,7 @@ const LauncherPollResult = subject.LauncherPollResult;
 const LauncherReadResult = subject.LauncherReadResult;
 const ChordCodes = subject.ChordCodes;
 const SYN_DROPPED = subject.SYN_DROPPED;
+const brightnessKeyStep = subject.brightnessKeyStep;
 const classifySystemChord = subject.classifySystemChord;
 const SYN_REPORT = subject.SYN_REPORT;
 const device = subject.TestAccess.device;
@@ -896,4 +897,50 @@ test "drainLauncherEvents dispatches right stick down as KEY_DOWN" {
     _ = drainLauncherEvents(&ops, pressed.state, 2000);
     try std.testing.expectEqual(TraceEntry{ .kind = .key, .code = device.config.KEY_DOWN, .delta = 1 }, spy.trace[0]);
     try std.testing.expectEqual(TraceEntry{ .kind = .key, .code = device.config.KEY_DOWN, .delta = 0 }, spy.trace[spy.trace_len - 1]);
+}
+
+test "brightnessKeyStep steps on press and repeat only" {
+    for ([_]i32{ 1, 2 }) |value| {
+        try std.testing.expectEqual(@as(?i32, 1), brightnessKeyStep(chordKey(318, value), 318, 317));
+        try std.testing.expectEqual(@as(?i32, -1), brightnessKeyStep(chordKey(317, value), 318, 317));
+    }
+    try std.testing.expectEqual(@as(?i32, null), brightnessKeyStep(chordKey(318, 0), 318, 317));
+    try std.testing.expectEqual(@as(?i32, null), brightnessKeyStep(chordKey(115, 1), 318, 317));
+    var not_key = chordKey(318, 1);
+    not_key.type = EV_SYN;
+    try std.testing.expectEqual(@as(?i32, null), brightnessKeyStep(not_key, 318, 317));
+}
+
+test "brightnessKeyStep matches nothing on a device without the keys" {
+    for ([_]u16{ 0, 317, 318 }) |code| {
+        try std.testing.expectEqual(@as(?i32, null), brightnessKeyStep(chordKey(code, 1), null, null));
+    }
+}
+
+test "classifySystemChord maps brightness keys with and without Menu" {
+    for ([_]bool{ false, true }) |menu| {
+        try std.testing.expectEqual(@as(i32, 1), classifySystemChord(chordKey(device.config.KEY_BRIGHTNESS_UP.?, 1), menu, chord_codes, false).brightness);
+        try std.testing.expectEqual(@as(i32, -1), classifySystemChord(chordKey(device.config.KEY_BRIGHTNESS_DOWN.?, 1), menu, chord_codes, false).brightness);
+    }
+}
+
+test "launcher brightness key is consumed and leaves the next Menu tap alone" {
+    const K = device.config;
+    const press = processLauncherEvent(testEvent(K.KEY_BRIGHTNESS_UP.?, 1), .{}, 115, 114, K.KEY_MENU, K.KEY_Y, K.KEY_L, false);
+    try std.testing.expect(press.decision.consumed);
+    try std.testing.expect(!press.decision.dispatch);
+    try std.testing.expectEqual(@as(?i32, 1), press.decision.brightness_delta);
+
+    const menu_down = processLauncherEvent(testEvent(K.KEY_MENU, 1), press.state, 115, 114, K.KEY_MENU, K.KEY_Y, K.KEY_L, false);
+    const menu_up = processLauncherEvent(testEvent(K.KEY_MENU, 0), menu_down.state, 115, 114, K.KEY_MENU, K.KEY_Y, K.KEY_L, false);
+    try std.testing.expect(menu_up.decision.dispatch);
+}
+
+test "launcher brightness key while Menu is held uses up the Menu press" {
+    const K = device.config;
+    const menu_down = processLauncherEvent(testEvent(K.KEY_MENU, 1), .{}, 115, 114, K.KEY_MENU, K.KEY_Y, K.KEY_L, false);
+    const press = processLauncherEvent(testEvent(K.KEY_BRIGHTNESS_DOWN.?, 1), menu_down.state, 115, 114, K.KEY_MENU, K.KEY_Y, K.KEY_L, false);
+    try std.testing.expectEqual(@as(?i32, -1), press.decision.brightness_delta);
+    const menu_up = processLauncherEvent(testEvent(K.KEY_MENU, 0), press.state, 115, 114, K.KEY_MENU, K.KEY_Y, K.KEY_L, false);
+    try std.testing.expect(!menu_up.decision.dispatch);
 }

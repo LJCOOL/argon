@@ -32,6 +32,9 @@ pub const config = Config.DeviceConfig{
     .KEY_R = 311,
     .KEY_VOL_UP = 115,
     .KEY_VOL_DOWN = 114,
+    // R3 (BTN_THUMBR) and L3 (BTN_THUMBL), the two light-up buttons.
+    .KEY_BRIGHTNESS_UP = 318,
+    .KEY_BRIGHTNESS_DOWN = 317,
     .KEY_MENU = 316,
     .KEY_UP = 544,
     .KEY_RIGHT = 547,

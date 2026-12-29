@@ -14,11 +14,11 @@ const sources = [_]translate.SourceName{
 
 /// Lists every key code the merged device emits.
 const output_codes = [_]u16{
-    c.KEY_A,        c.KEY_B,     c.KEY_X,    c.KEY_Y,
-    c.KEY_L,        c.KEY_R,     c.KEY_L2,   c.KEY_R2,
-    c.KEY_SELECT,   c.KEY_START, c.KEY_MENU, c.KEY_VOL_UP,
-    c.KEY_VOL_DOWN, c.KEY_POWER, c.KEY_UP,   c.KEY_DOWN,
-    c.KEY_LEFT,     c.KEY_RIGHT,
+    c.KEY_A,        c.KEY_B,     c.KEY_X,               c.KEY_Y,
+    c.KEY_L,        c.KEY_R,     c.KEY_L2,              c.KEY_R2,
+    c.KEY_SELECT,   c.KEY_START, c.KEY_MENU,            c.KEY_VOL_UP,
+    c.KEY_VOL_DOWN, c.KEY_POWER, c.KEY_UP,              c.KEY_DOWN,
+    c.KEY_LEFT,     c.KEY_RIGHT, c.KEY_BRIGHTNESS_UP.?, c.KEY_BRIGHTNESS_DOWN.?,
 };
 
 /// Describes the Brick's input for the shared merger.
