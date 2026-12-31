@@ -35,3 +35,6 @@ pub const sidecarPath = savestate.sidecarPath;
 
 /// Serializes the live game into the Restore slot with its cheat sidecar.
 pub const writeRestoreSlot = savestate.writeRestoreSlot;
+
+/// Takes the game's rewind states and writes them in the background.
+pub const RewindRecorder = @import("rewind.zig").Recorder;
