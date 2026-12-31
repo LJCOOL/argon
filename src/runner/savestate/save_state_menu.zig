@@ -9,6 +9,8 @@ const device = @import("device");
 const core_frame = @import("core_frame");
 const input = @import("runner_input");
 const savestate = @import("savestate.zig");
+const rewind_clock = @import("rewind_clock.zig");
+const rewind_store = @import("rewind_store.zig");
 const cheats = @import("../cheats/root.zig");
 const video = @import("../video/root.zig");
 const atlas = @import("atlas");
@@ -33,9 +35,10 @@ const message_duration_ns: u64 = 1_500_000_000;
 /// Result of one user action in the modal menu.
 pub const Action = enum { stay, close, loaded };
 
-/// Identifies Restore, the temporary capture, or one committed history item.
+/// Identifies Restore, one rewind state, the temporary capture, or one committed history item.
 const Entry = union(enum) {
     restore,
+    rewind: rewind_clock.RewindId,
     pending,
     saved: savestate.StateId,
 };
@@ -80,8 +83,12 @@ pub const Menu = struct {
     slot_dir: [:0]u8,
     /// Stores the I/O interface used for subsequent preview refreshes.
     io: std.Io,
-    /// Stores Restore if present, Pending if uncommitted, then committed states newest first.
+    /// Stores Restore if present, rewinds oldest first, Pending if uncommitted, then committed states newest first.
     entries: []Entry,
+    /// Lists the rewind states found when the menu opened; later writes do not change it.
+    rewinds: rewind_store.Listing = .{},
+    /// Gives the game's play time, from which rewind ages are counted.
+    play_ms: u64 = 0,
     /// Records whether a Restore state existed when the menu opened.
     has_restore: bool = false,
     /// Identifies the temporary capture while it remains uncommitted.
@@ -133,9 +140,10 @@ pub const Menu = struct {
 
         var saved_states = try savestate.enumerateSavedStates(allocator, slot_dir);
         defer saved_states.deinit();
-        const entries = try buildEntries(allocator, saved_states.restore_exists, true, saved_states.ids);
+        const rewinds = rewind_store.newest(slot_dir);
+        const entries = try buildEntries(allocator, saved_states.restore_exists, rewinds.slice(), true, saved_states.ids);
         errdefer allocator.free(entries);
-        const pending = firstNonRestoreIndex(saved_states.restore_exists);
+        const pending = pendingIndex(saved_states.restore_exists, rewinds.len);
         const flags = try cheatFlags(allocator, slot_dir, entries);
         errdefer allocator.free(flags);
 
@@ -143,6 +151,7 @@ pub const Menu = struct {
             .slot_dir = owned_dir,
             .io = io,
             .entries = entries,
+            .rewinds = rewinds,
             .has_cheats = flags,
             .has_restore = saved_states.restore_exists,
             .pending_index = pending,
@@ -211,6 +220,12 @@ pub const Menu = struct {
             .restore => blk: {
                 var path_buf: [1024]u8 = undefined;
                 const path = savestate.restoreScreenshotPath(&path_buf, self.slot_dir) orelse return null;
+                record = savestate.readFrameRecord(allocator, path, max_preview_width, max_preview_height) catch return null;
+                break :blk record.?.frame;
+            },
+            .rewind => |id| blk: {
+                var path_buf: [1024]u8 = undefined;
+                const path = rewind_store.framePath(&path_buf, self.slot_dir, id) orelse return null;
                 record = savestate.readFrameRecord(allocator, path, max_preview_width, max_preview_height) catch return null;
                 break :blk record.?.frame;
             },
@@ -324,8 +339,7 @@ pub const Menu = struct {
             .delete => {
                 const id = switch (self.entries[self.selected]) {
                     .saved => |saved_id| saved_id,
-                    .restore => return .stay,
-                    .pending => return .stay,
+                    .restore, .rewind, .pending => return .stay,
                 };
                 var path_buf: [1024]u8 = undefined;
                 const path = savestate.savedStatePath(&path_buf, self.slot_dir, id) orelse {
@@ -377,7 +391,7 @@ pub const Menu = struct {
         var saved_states = try savestate.enumerateSavedStates(allocator, self.slot_dir);
         defer saved_states.deinit();
 
-        const entries = try buildEntries(allocator, self.has_restore, self.pending_index != null, saved_states.ids);
+        const entries = try buildEntries(allocator, self.has_restore, self.rewinds.slice(), self.pending_index != null, saved_states.ids);
         errdefer allocator.free(entries);
         const flags = try cheatFlags(allocator, self.slot_dir, entries);
         errdefer allocator.free(flags);
@@ -577,18 +591,17 @@ pub const Menu = struct {
                     shown.width,
                     shown.height,
                 );
-                if (self.entryHasCheats(entry_index)) drawCheatsPill(&pill_ctx, pill_atlas, pixels, width, card_x + @as(i32, @intCast(shown.x + shown.width)), card_y + @as(i32, @intCast(shown.y)), self.ui_layout, theme);
+                self.drawBadges(&pill_ctx, pill_atlas, pixels, width, entry_index, card_x + @as(i32, @intCast(shown.x)), card_y + @as(i32, @intCast(shown.y)), shown.width, theme);
             } else {
                 const unavailable: []const u8 = switch (self.entries[entry_index]) {
-                    .restore => "NO PREVIEW",
+                    .restore, .rewind, .saved => "NO PREVIEW",
                     .pending => if (self.pending_frame == null) "NO FRAME" else "NO PREVIEW",
-                    .saved => "NO PREVIEW",
                 };
                 const card_right = geometry.x + geometry.width;
                 if (geometry.x >= 0.0 and card_right <= @as(f32, @floatFromInt(width))) {
                     drawCenteredTextWithAtlas(body_atlas, pixels, width, unavailable, theme.foreground, @intCast(card_x), @intCast(card_y + @as(i32, @intCast(card_height / 2)) - @as(i32, @intFromFloat(10.0 * scale))), card_width);
                 }
-                if (self.entryHasCheats(entry_index)) drawCheatsPill(&pill_ctx, pill_atlas, pixels, width, card_x + @as(i32, @intCast(card_width)), card_y, self.ui_layout, theme);
+                self.drawBadges(&pill_ctx, pill_atlas, pixels, width, entry_index, card_x, card_y, card_width, theme);
             }
         }
 
@@ -612,7 +625,7 @@ pub const Menu = struct {
 
         const selected_entry = self.entries[self.selected];
         var selected_title_buf: [32]u8 = undefined;
-        const selected_title = entryTitle(selected_entry, &selected_title_buf);
+        const selected_title = entryTitle(selected_entry, self.play_ms, &selected_title_buf);
         const slide_down: u32 = @intCast(@max(slide_y, 0));
         drawCenteredTextWithAtlas(title_atlas, pixels, width, selected_title, theme.foreground, 0, layout.title_y + slide_down, width);
         if (self.message) |message| {
@@ -636,7 +649,7 @@ pub const Menu = struct {
         };
         const footer_screen: footer.ScreenKind = switch (self.entries[self.selected]) {
             .pending => .save_states,
-            .restore => .save_states_restore,
+            .restore, .rewind => .save_states_restore,
             .saved => .save_states_committed,
         };
         switch (button_layout) {
@@ -665,11 +678,17 @@ pub const Menu = struct {
     }
 
     fn statePath(self: *const Menu, buf: []u8, entry: Entry) ?[:0]const u8 {
-        return switch (entry) {
-            .restore => savestate.restoreStatePath(buf, self.slot_dir),
-            .pending => null,
-            .saved => |id| savestate.savedStatePath(buf, self.slot_dir, id),
-        };
+        return entryStatePath(buf, self.slot_dir, entry);
+    }
+
+    /// Draws REWIND at a card's top left and CHEATS at its top right.
+    fn drawBadges(self: *const Menu, ctx: *z2d.Context, font: *const atlas.Atlas, pixels: []u32, width: u32, index: usize, card_x: i32, card_y: i32, card_width: u32, theme: Menu.Theme) void {
+        const is_rewind = self.entries[index] == .rewind;
+        if (is_rewind) drawPill(ctx, font, pixels, width, "REWIND", .left, card_x, card_y, self.ui_layout, theme);
+        if (!self.entryHasCheats(index)) return;
+        const rewind_width = if (is_rewind) pillWidth(font, "REWIND", self.ui_layout) else 0.0;
+        const top = cheatsPillTop(card_y, card_width, rewind_width, pillWidth(font, "CHEATS", self.ui_layout), self.ui_layout);
+        drawPill(ctx, font, pixels, width, "CHEATS", .right, card_x + @as(i32, @intCast(card_width)), top, self.ui_layout, theme);
     }
 
     /// Encodes the live cheat set for a sidecar; null when cheats are unavailable.
@@ -819,15 +838,15 @@ fn zoomRect(card: CardRect, width: u32, height: u32, t: f32) CardRect {
 
 fn entryIsLoadable(entry: Entry) bool {
     return switch (entry) {
-        .restore => true,
+        .restore, .rewind, .saved => true,
         .pending => false,
-        .saved => true,
     };
 }
 
-fn entryTitle(entry: Entry, buf: []u8) []const u8 {
+fn entryTitle(entry: Entry, play_ms: u64, buf: []u8) []const u8 {
     return switch (entry) {
         .restore => "RESTORE",
+        .rewind => |id| rewind_clock.ageText(buf, play_ms -| id),
         .pending => "PENDING",
         .saved => |id| std.fmt.bufPrint(buf, "STATE {d}", .{id}) catch "STATE",
     };
@@ -910,18 +929,23 @@ fn drawCenteredTextWithAtlas(font_atlas: anytype, pixels: []u32, width: u32, tex
 /// UI time: the recording clock while a take captures this menu, monotonic otherwise.
 const monotonicNs = video.uiNowNs;
 
-/// Builds display-order entries: Restore if present, Pending if uncommitted, then history.
+/// Builds display-order entries: Restore if present, rewinds oldest first, Pending if uncommitted, then history.
 fn buildEntries(
     allocator: std.mem.Allocator,
     has_restore: bool,
+    rewinds: []const rewind_clock.RewindId,
     include_pending: bool,
     ids: []const savestate.StateId,
 ) ![]Entry {
-    const extra_count = @as(usize, @intFromBool(has_restore)) + @intFromBool(include_pending);
+    const extra_count = @as(usize, @intFromBool(has_restore)) + rewinds.len + @intFromBool(include_pending);
     const entries = try allocator.alloc(Entry, try std.math.add(usize, ids.len, extra_count));
     var next_entry: usize = 0;
     if (has_restore) {
         entries[next_entry] = .restore;
+        next_entry += 1;
+    }
+    for (rewinds) |id| {
+        entries[next_entry] = .{ .rewind = id };
         next_entry += 1;
     }
     if (include_pending) {
@@ -935,17 +959,23 @@ fn buildEntries(
     return entries;
 }
 
+/// Formats the state path behind an entry; null for Pending, which has no file.
+fn entryStatePath(buf: []u8, slot_dir: []const u8, entry: Entry) ?[:0]const u8 {
+    return switch (entry) {
+        .restore => savestate.restoreStatePath(buf, slot_dir),
+        .rewind => |id| rewind_store.statePath(buf, slot_dir, id),
+        .pending => null,
+        .saved => |id| savestate.savedStatePath(buf, slot_dir, id),
+    };
+}
+
 /// Reads each entry's cheat sidecar; Pending has none. Caller owns the slice.
 fn cheatFlags(allocator: std.mem.Allocator, slot_dir: []const u8, entries: []const Entry) ![]bool {
     const flags = try allocator.alloc(bool, entries.len);
     for (entries, flags) |entry, *flag| {
         var state_buf: [1024]u8 = undefined;
         var side_buf: [1056]u8 = undefined;
-        const state_path = switch (entry) {
-            .restore => savestate.restoreStatePath(&state_buf, slot_dir),
-            .pending => null,
-            .saved => |id| savestate.savedStatePath(&state_buf, slot_dir, id),
-        } orelse {
+        const state_path = entryStatePath(&state_buf, slot_dir, entry) orelse {
             flag.* = false;
             continue;
         };
@@ -958,20 +988,36 @@ fn cheatFlags(allocator: std.mem.Allocator, slot_dir: []const u8, entries: []con
     return flags;
 }
 
-/// Draws the theme-accent CHEATS pill with its right edge inset from `right` and its top inset from `top`.
-fn drawCheatsPill(ctx: *z2d.Context, font: *const atlas.Atlas, pixels: []u32, width: u32, right: i32, top: i32, ui_layout: UiLayout, theme: Menu.Theme) void {
+fn pillWidth(font: *const atlas.Atlas, label: []const u8, ui_layout: UiLayout) f32 {
+    return atlas.measureText(font, label) + @as(f32, @floatFromInt(ui_layout.px(6))) * 2.0;
+}
+
+/// Gives the top edge for the CHEATS pill: beside the rewind pill when both fit, one row lower on a narrow card.
+fn cheatsPillTop(card_y: i32, card_width: u32, rewind_width: f32, cheats_width: f32, ui_layout: UiLayout) i32 {
+    const inset = ui_layout.px(6);
+    if (rewind_width == 0.0) return card_y;
+    const needed = rewind_width + cheats_width + @as(f32, @floatFromInt(inset)) * 3.0;
+    if (needed <= @as(f32, @floatFromInt(card_width))) return card_y;
+    return card_y + @as(i32, @intCast(ui_layout.px(18) + inset / 2));
+}
+
+/// Draws a theme-accent pill inset from a card's top edge and from its `side` edge at `edge_x`.
+fn drawPill(ctx: *z2d.Context, font: *const atlas.Atlas, pixels: []u32, width: u32, label: []const u8, side: enum { left, right }, edge_x: i32, top: i32, ui_layout: UiLayout, theme: Menu.Theme) void {
     const fill = theme.accent | 0xff00_0000;
     const text = ui.accentTextColour(fill, theme.background, theme.foreground);
     const inset: f32 = @floatFromInt(ui_layout.px(6));
     const pad_x: f32 = @floatFromInt(ui_layout.px(6));
-    const text_w = atlas.measureText(font, "CHEATS");
     const pill_h: f32 = @floatFromInt(ui_layout.px(18));
-    const pill_w = text_w + pad_x * 2.0;
-    const x = @as(f32, @floatFromInt(right)) - inset - pill_w;
+    const pill_w = pillWidth(font, label, ui_layout);
+    const edge: f32 = @floatFromInt(edge_x);
+    const x = switch (side) {
+        .left => edge + inset,
+        .right => edge - inset - pill_w,
+    };
     const y = @as(f32, @floatFromInt(top)) + inset;
     if (x < 0.0 or y < 0.0) return;
     widgets.drawCard(ctx, x, y, pill_w, pill_h, pill_h / 2.0, fill, 255) catch return; // best-effort: a failed pill must not drop the menu frame
-    atlas.drawText(font, pixels, width, "CHEATS", x + pad_x, y + inkCentredOffset(font, "CHEATS", pill_h), text);
+    atlas.drawText(font, pixels, width, label, x + pad_x, y + inkCentredOffset(font, label, pill_h), text);
 }
 
 /// Gives the text origin offset that centres the drawn glyph ink of `label` in a band `band_h` tall.
@@ -988,9 +1034,9 @@ fn inkCentredOffset(font: *const atlas.Atlas, label: []const u8, band_h: f32) f3
     return @round((band_h - (bottom - top)) / 2.0 - top);
 }
 
-/// Gives the index of the first entry after Restore.
-fn firstNonRestoreIndex(has_restore: bool) usize {
-    return @intFromBool(has_restore);
+/// Gives Pending's index, after Restore and the rewinds.
+fn pendingIndex(has_restore: bool, rewind_count: usize) usize {
+    return @as(usize, @intFromBool(has_restore)) + rewind_count;
 }
 
 const ModuleTestOwner = @This();
@@ -1003,8 +1049,12 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
     pub const buildEntries = ModuleTestOwner.buildEntries;
     /// Supplies the sidecar scan for entry cheat flags.
     pub const cheatFlags = ModuleTestOwner.cheatFlags;
-    /// Supplies the Pending index after an optional Restore entry.
-    pub const firstNonRestoreIndex = ModuleTestOwner.firstNonRestoreIndex;
+    /// Supplies the Pending index after an optional Restore entry and the rewinds.
+    pub const pendingIndex = ModuleTestOwner.pendingIndex;
+    /// Supplies card titles.
+    pub const entryTitle = ModuleTestOwner.entryTitle;
+    /// Supplies the CHEATS pill's row beside a rewind pill.
+    pub const cheatsPillTop = ModuleTestOwner.cheatsPillTop;
     /// Supplies timed selection changes for navigation regression tests.
     pub const selectAt = Menu.selectAt;
     /// Supplies save-outcome handling for regression tests without core I/O.

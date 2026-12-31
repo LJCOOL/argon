@@ -28,6 +28,8 @@ pub const Config = struct {
     accent: u32,
     /// Borrows the game's cheat session; null when the runner has none.
     cheats: ?*cheats.Session = null,
+    /// Gives the game's play time when the menu opens, for rewind ages.
+    play_ms: u64 = 0,
 };
 
 /// Owns the open menu and its canvas while visible.
@@ -36,6 +38,8 @@ pub const Overlay = struct {
     menu: ?save_state_menu.Menu = null,
     /// Holds the render canvas while the menu is open.
     canvas: ?[]u32 = null,
+    /// Records a state load until `consumeLoaded` reports it.
+    loaded: bool = false,
 
     /// Releases the menu and canvas if open.
     pub fn deinit(self: *Overlay, allocator: std.mem.Allocator) void {
@@ -67,6 +71,7 @@ pub const Overlay = struct {
                 if (self.menu) |*menu| {
                     menu.ui_layout = config.ui_layout;
                     menu.cheats = config.cheats;
+                    menu.play_ms = config.play_ms;
                 }
             } else |err| {
                 var err_buf: [128]u8 = undefined;
@@ -77,6 +82,12 @@ pub const Overlay = struct {
         }
     }
 
+    /// Reports once that a state was loaded from the menu.
+    pub fn consumeLoaded(self: *Overlay) bool {
+        defer self.loaded = false;
+        return self.loaded;
+    }
+
     /// Runs one menu frame and reports whether the menu consumed the frame.
     pub fn runFrame(self: *Overlay, allocator: std.mem.Allocator, input_state: *input.State, fns: *const libretro.CoreFns, config: Config) bool {
         if (self.menu) |*menu| {
@@ -85,7 +96,8 @@ pub const Overlay = struct {
                 .playstation => .playstation,
             };
             while (input.consumeSaveStateMenuEvent(input_state)) |event| {
-                _ = menu.handle(save_state_menu.eventForButtonLayout(event, menu_button_layout), fns, allocator);
+                const action = menu.handle(save_state_menu.eventForButtonLayout(event, menu_button_layout), fns, allocator);
+                if (action == .loaded) self.loaded = true;
             }
 
             const now_i: i64 = @intCast(video.uiNowNs());

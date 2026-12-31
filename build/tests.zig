@@ -931,6 +931,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     argonrun_input_tests.compile.root_module.addImport("input", host_input_mod);
     argonrun_input_tests.compile.root_module.addImport("clock", host_clock_mod);
     video_tests.compile.root_module.addImport("runner_log", host_runner_log_mod);
+    save_state_menu_tests.compile.root_module.addImport("runner_log", host_runner_log_mod);
     video_tests.compile.root_module.addImport("libretro", host_libretro_mod);
     video_tests.compile.root_module.addImport("runner_ff", host_runner_ff_mod);
     video_tests.compile.root_module.addImport("runner_shutdown_lifecycle", host_runner_shutdown_lifecycle_mod);
@@ -980,6 +981,7 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     });
 
     host_osd_mod.addImport("input_map", host_input_map_mod);
+    save_state_menu_tests.compile.root_module.addImport("input_map", host_input_map_mod);
     host_runner_input_mod.addImport("input_map", host_input_map_mod);
     host_runner_input_stub_mod.addImport("input_map", host_input_map_mod);
     argonrun_input_tests.compile.root_module.addImport("input_map", host_input_map_mod);

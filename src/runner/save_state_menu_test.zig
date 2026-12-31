@@ -26,34 +26,34 @@ const transition_duration_ns = subject.TestAccess.transition_duration_ns;
 
 const builtin = @import("builtin");
 const buildEntries = subject.TestAccess.buildEntries;
-const firstNonRestoreIndex = subject.TestAccess.firstNonRestoreIndex;
+const pendingIndex = subject.TestAccess.pendingIndex;
 
 test "Save States omits Restore when none exists" {
-    const entries = try buildEntries(std.testing.allocator, false, true, &.{ 10, 9 });
+    const entries = try buildEntries(std.testing.allocator, false, &.{}, true, &.{ 10, 9 });
     defer std.testing.allocator.free(entries);
     try std.testing.expectEqual(@as(usize, 3), entries.len);
     try std.testing.expect(entries[0] == .pending);
-    try std.testing.expectEqual(@as(usize, 0), firstNonRestoreIndex(false));
+    try std.testing.expectEqual(@as(usize, 0), pendingIndex(false, 0));
 }
 
 test "Save States lists Restore first when it exists" {
-    const entries = try buildEntries(std.testing.allocator, true, true, &.{10});
+    const entries = try buildEntries(std.testing.allocator, true, &.{}, true, &.{10});
     defer std.testing.allocator.free(entries);
     try std.testing.expectEqual(@as(usize, 3), entries.len);
     try std.testing.expect(entries[0] == .restore);
     try std.testing.expect(entries[1] == .pending);
-    try std.testing.expectEqual(@as(usize, 1), firstNonRestoreIndex(true));
+    try std.testing.expectEqual(@as(usize, 1), pendingIndex(true, 0));
 }
 
 test "Save States with no Restore and no history holds only Pending" {
-    const entries = try buildEntries(std.testing.allocator, false, true, &.{});
+    const entries = try buildEntries(std.testing.allocator, false, &.{}, true, &.{});
     defer std.testing.allocator.free(entries);
     try std.testing.expectEqual(@as(usize, 1), entries.len);
     try std.testing.expect(entries[0] == .pending);
 }
 
 test "Save States refresh after commit without Restore lists only history" {
-    const entries = try buildEntries(std.testing.allocator, false, false, &.{ 11, 10 });
+    const entries = try buildEntries(std.testing.allocator, false, &.{}, false, &.{ 11, 10 });
     defer std.testing.allocator.free(entries);
     try std.testing.expectEqual(@as(usize, 2), entries.len);
     try std.testing.expectEqual(Entry{ .saved = 11 }, entries[0]);
@@ -508,7 +508,7 @@ fn menuWithEntries(entries: []Entry, pending_index: ?usize) !Menu {
 }
 
 test "Save States opening without Restore zooms from the pending preview" {
-    var menu = try menuWithEntries(try buildEntries(std.testing.allocator, false, true, &.{10}), 0);
+    var menu = try menuWithEntries(try buildEntries(std.testing.allocator, false, &.{}, true, &.{10}), 0);
     defer menu.deinit(std.testing.allocator);
 
     const width: u32 = @intCast(device.config.screen_width);
@@ -533,7 +533,7 @@ test "Save States opening without Restore zooms from the pending preview" {
 }
 
 test "Save States renders after its last entry is deleted" {
-    var menu = try menuWithEntries(try buildEntries(std.testing.allocator, false, false, &.{}), null);
+    var menu = try menuWithEntries(try buildEntries(std.testing.allocator, false, &.{}, false, &.{}), null);
     defer menu.deinit(std.testing.allocator);
     menu.transition = .closing;
 
@@ -1008,3 +1008,305 @@ test "Save States failed present keeps a forced redraw owed" {
     try std.testing.expect(menu.shouldRender(now + 2, false));
 }
 
+test "Save States lists Restore, rewinds oldest first, Pending, then saves newest first" {
+    const entries = try buildEntries(std.testing.allocator, true, &.{ 30_000, 60_000, 90_000 }, true, &.{ 2, 1 });
+    defer std.testing.allocator.free(entries);
+    try std.testing.expectEqualSlices(Entry, &.{
+        .restore,
+        .{ .rewind = 30_000 },
+        .{ .rewind = 60_000 },
+        .{ .rewind = 90_000 },
+        .pending,
+        .{ .saved = 2 },
+        .{ .saved = 1 },
+    }, entries);
+}
+
+test "Save States finds Pending after Restore and any rewinds" {
+    try std.testing.expectEqual(@as(usize, 0), pendingIndex(false, 0));
+    try std.testing.expectEqual(@as(usize, 1), pendingIndex(false, 1));
+    try std.testing.expectEqual(@as(usize, 3), pendingIndex(false, 3));
+    try std.testing.expectEqual(@as(usize, 4), pendingIndex(true, 3));
+}
+
+test "Save States titles a rewind with its age in play time" {
+    const title = subject.TestAccess.entryTitle;
+    var buf: [32]u8 = undefined;
+    try std.testing.expectEqualStrings("20 SECONDS AGO", title(.{ .rewind = 90_000 }, 110_500, &buf));
+    try std.testing.expectEqualStrings("1 MIN 20 SEC AGO", title(.{ .rewind = 30_000 }, 110_500, &buf));
+    // Play time never runs behind a state, but a wrong value must not underflow.
+    try std.testing.expectEqualStrings("JUST NOW", title(.{ .rewind = 90_000 }, 0, &buf));
+    try std.testing.expectEqualStrings("STATE 7", title(.{ .saved = 7 }, 0, &buf));
+}
+
+/// Restore, three rewinds, Pending and one save, with no previews on file.
+fn rewindMenu() !Menu {
+    const rewinds = [_]u64{ 30_000, 60_000, 90_000 };
+    var menu = try menuWithEntries(try buildEntries(std.testing.allocator, true, &rewinds, true, &.{1}), 4);
+    menu.has_restore = true;
+    menu.rewinds = .{ .ids = rewinds, .len = 3 };
+    menu.play_ms = 110_000;
+    menu.transition = .none;
+    for (&menu.preview_cards, 0..) |*card, index| card.entry_index = index;
+    return menu;
+}
+
+test "Save States ignores Delete on a rewind" {
+    var menu = try rewindMenu();
+    defer menu.deinit(std.testing.allocator);
+    menu.selected = 2;
+    var fns: savestate.CoreFns = undefined;
+    try std.testing.expectEqual(Action.stay, menu.handle(.delete, &fns, std.testing.allocator));
+    try std.testing.expectEqual(@as(?[]const u8, null), menu.message);
+    try std.testing.expectEqual(@as(usize, 6), menu.entries.len);
+}
+
+test "Save States rewind footer matches Restore's" {
+    var menu = try rewindMenu();
+    defer menu.deinit(std.testing.allocator);
+    const width: u32 = @intCast(device.config.screen_width);
+    const height: u32 = @intCast(device.config.screen_height);
+    const count = @as(usize, width) * height;
+    const pixels = try std.testing.allocator.alloc(u32, count * 3);
+    defer std.testing.allocator.free(pixels);
+    const footer_start = count - @as(usize, width) * footer.FOOTER_HEIGHT;
+    // Restore, a rewind, then a save, which also offers Delete.
+    for ([_]usize{ 0, 2, 5 }, 0..) |selected, i| {
+        menu.selected = selected;
+        menu.renderWithLayout(std.testing.allocator, pixels[i * count ..][0..count], 0, dots_theme, .nintendo);
+    }
+    try std.testing.expectEqualSlices(u32, pixels[footer_start..count], pixels[count + footer_start .. 2 * count]);
+    try std.testing.expect(!std.mem.eql(u32, pixels[footer_start..count], pixels[2 * count + footer_start .. 3 * count]));
+}
+
+/// Counts pixels of `colour` in a rectangle of the upright canvas.
+fn countIn(pixels: []const u32, x0: u32, x1: u32, y0: u32, y1: u32, colour: u32) usize {
+    var n: usize = 0;
+    var y = y0;
+    while (y < y1) : (y += 1) {
+        for (pixels[@as(usize, y) * device.config.screen_width ..][x0..x1]) |pixel| n += @intFromBool(pixel == colour);
+    }
+    return n;
+}
+
+test "Save States draws REWIND at the top left and CHEATS at the top right" {
+    var menu = try rewindMenu();
+    defer menu.deinit(std.testing.allocator);
+    menu.selected = 2;
+    menu.has_cheats = try std.testing.allocator.alloc(bool, menu.entries.len);
+    @memset(menu.has_cheats, false);
+    const width: u32 = @intCast(device.config.screen_width);
+    const height: u32 = @intCast(device.config.screen_height);
+    const pixels = try std.testing.allocator.alloc(u32, @as(usize, width) * height);
+    defer std.testing.allocator.free(pixels);
+    const card = selectedCardRect(menuLayout(width, height, menu.ui_layout), width);
+    const middle = card.x + card.width / 2;
+    const right = card.x + card.width;
+    const bottom = card.y + card.height / 4;
+
+    menu.renderWithLayout(std.testing.allocator, pixels, 0, dots_theme, .nintendo);
+    try std.testing.expect(countIn(pixels, card.x, middle, card.y, bottom, dots_theme.accent) > 0);
+    try std.testing.expectEqual(@as(usize, 0), countIn(pixels, middle, right, card.y, bottom, dots_theme.accent));
+
+    menu.has_cheats[2] = true;
+    menu.renderWithLayout(std.testing.allocator, pixels, 0, dots_theme, .nintendo);
+    try std.testing.expect(countIn(pixels, card.x, middle, card.y, bottom, dots_theme.accent) > 0);
+    try std.testing.expect(countIn(pixels, middle, right, card.y, bottom, dots_theme.accent) > 0);
+
+    menu.selected = 5;
+    menu.renderWithLayout(std.testing.allocator, pixels, 0, dots_theme, .nintendo);
+    try std.testing.expectEqual(@as(usize, 0), countIn(pixels, card.x, right, card.y, bottom, dots_theme.accent));
+}
+
+test "Save States badges that do not fit side by side are stacked" {
+    const top = subject.TestAccess.cheatsPillTop;
+    const ui = defaultLayout(2);
+    try std.testing.expectEqual(@as(i32, 50), top(50, 500, 100.0, 90.0, ui));
+    try std.testing.expect(top(50, 180, 100.0, 90.0, ui) >= 50 + @as(i32, @intCast(ui.px(18))));
+}
+
+/// A state folder on disk for tests that open the real menu.
+const RewindFolder = struct {
+    tmp: std.testing.TmpDir,
+    buf: [std.fs.max_path_bytes + 1]u8 = undefined,
+    len: usize = 0,
+
+    fn init(self: *RewindFolder) !void {
+        self.* = .{ .tmp = std.testing.tmpDir(.{}) };
+        self.len = try self.tmp.dir.realPath(std.testing.io, self.buf[0..std.fs.max_path_bytes]);
+        self.buf[self.len] = 0;
+    }
+    fn deinit(self: *RewindFolder) void {
+        self.tmp.cleanup();
+    }
+    fn path(self: *const RewindFolder) [:0]const u8 {
+        return self.buf[0..self.len :0];
+    }
+    fn put(self: *RewindFolder, name: []const u8, data: []const u8) !void {
+        try self.tmp.dir.writeFile(std.testing.io, .{ .sub_path = name, .data = data });
+    }
+};
+
+const rewind_names = [_][]const u8{
+    "rewind_00000000000000030000.state",
+    "rewind_00000000000000060000.state",
+    "rewind_00000000000000090000.state",
+};
+
+test "Save States opens on Pending with any number of rewinds" {
+    if (builtin.os.tag != .linux) return error.SkipZigTest;
+    for ([_]usize{ 0, 1, 3 }) |count| {
+        var folder: RewindFolder = undefined;
+        try folder.init();
+        defer folder.deinit();
+        try folder.put("restore.state", "S");
+        for (rewind_names[0..count]) |name| try folder.put(name, "S");
+        var menu = try Menu.open(std.testing.allocator, std.testing.io, folder.path(), null);
+        defer menu.deinit(std.testing.allocator);
+        try std.testing.expectEqual(count + 2, menu.entries.len);
+        try std.testing.expectEqual(count + 1, menu.selected);
+        try std.testing.expect(menu.entries[menu.selected] == .pending);
+        try std.testing.expectEqual(@as(?usize, count + 1), menu.pending_index);
+    }
+}
+
+test "deleting a save keeps the rewinds and Pending in place" {
+    if (builtin.os.tag != .linux) return error.SkipZigTest;
+    var folder: RewindFolder = undefined;
+    try folder.init();
+    defer folder.deinit();
+    for (rewind_names) |name| try folder.put(name, "S");
+    try folder.put("state_00000000000000000001.state", "S");
+    try folder.put("state_00000000000000000002.state", "S");
+    var menu = try Menu.open(std.testing.allocator, std.testing.io, folder.path(), null);
+    defer menu.deinit(std.testing.allocator);
+    menu.transition = .none;
+    // A write that was running when the menu opened finishes; the open menu keeps its three.
+    try folder.put("rewind_00000000000000120000.state", "S");
+    menu.selected = 4;
+    var fns: savestate.CoreFns = undefined;
+    try std.testing.expectEqual(Action.stay, menu.handle(.delete, &fns, std.testing.allocator));
+    try std.testing.expectEqualStrings("Deleted", menu.message.?);
+    try std.testing.expectEqualSlices(Entry, &.{
+        .{ .rewind = 30_000 },
+        .{ .rewind = 60_000 },
+        .{ .rewind = 90_000 },
+        .pending,
+        .{ .saved = 1 },
+    }, menu.entries);
+    try std.testing.expectEqual(@as(?usize, 3), menu.pending_index);
+}
+
+test "loading a rewind brings back its cheats and fills Restore" {
+    if (builtin.os.tag != .linux) return error.SkipZigTest;
+    CheatCore.state = .{ 'L', 'I', 'V', 'E' };
+    CheatCore.enabled = .{ false, false };
+    var folder: RewindFolder = undefined;
+    try folder.init();
+    defer folder.deinit();
+    try folder.tmp.dir.createDirPath(std.testing.io, "Cheats");
+    try folder.put("Cheats/g.cht", "cheats = 2\ncheat0_desc = \"A\"\ncheat0_code = \"11\"\ncheat1_desc = \"B\"\ncheat1_code = \"22\"\n");
+    try folder.put(rewind_names[0], "PAST");
+    try folder.put("rewind_00000000000000030000.cheats", "B\n");
+    var rom_buf: [std.fs.max_path_bytes + 8]u8 = undefined;
+    const rom = try std.fmt.bufPrint(&rom_buf, "{s}/g.gb", .{folder.path()});
+    const fns = savestate.CoreFns{
+        .retro_serialize_size = CheatCore.size,
+        .retro_serialize = CheatCore.save,
+        .retro_unserialize = CheatCore.loadState,
+        .retro_cheat_reset = CheatCore.reset,
+        .retro_cheat_set = CheatCore.set,
+    };
+    var session = cheats.Session.init(std.testing.allocator, std.testing.io, &fns, "gambatte", rom, folder.path());
+    defer session.deinit();
+    session.toggle(0);
+    var menu = try Menu.open(std.testing.allocator, std.testing.io, folder.path(), null);
+    defer menu.deinit(std.testing.allocator);
+    menu.cheats = &session;
+    menu.transition = .none;
+    try std.testing.expectEqualSlices(bool, &.{ true, false }, menu.has_cheats);
+    menu.selected = 0;
+
+    try std.testing.expectEqual(Action.loaded, menu.handle(.load, &fns, std.testing.allocator));
+    try std.testing.expectEqualStrings("PAST", &CheatCore.state);
+    try std.testing.expect(!session.isOn(0));
+    try std.testing.expect(session.isOn(1));
+    var restore_buf: [std.fs.max_path_bytes + 32]u8 = undefined;
+    try std.testing.expect(savestate.load(&fns, std.testing.allocator, savestate.restoreStatePath(&restore_buf, folder.path()).?));
+    try std.testing.expectEqualStrings("LIVE", &CheatCore.state);
+}
+
+test "a damaged rewind reports a failed load and leaves the game and Restore alone" {
+    if (builtin.os.tag != .linux) return error.SkipZigTest;
+    CheatCore.state = .{ 'L', 'I', 'V', 'E' };
+    var folder: RewindFolder = undefined;
+    try folder.init();
+    defer folder.deinit();
+    // A sparse header promising a page that is missing.
+    try folder.put(rewind_names[0], "ARGNSPS1" ++ "\x04\x00\x00\x00\x00\x00\x00\x00" ++ "\x01");
+    try folder.put("restore.state", "REST");
+    const fns = savestate.CoreFns{
+        .retro_serialize_size = CheatCore.size,
+        .retro_serialize = CheatCore.save,
+        .retro_unserialize = CheatCore.loadState,
+    };
+    var menu = try Menu.open(std.testing.allocator, std.testing.io, folder.path(), null);
+    defer menu.deinit(std.testing.allocator);
+    menu.transition = .none;
+    menu.selected = 1;
+    try std.testing.expectEqual(Action.stay, menu.handle(.load, &fns, std.testing.allocator));
+    try std.testing.expectEqualStrings("Load failed", menu.message.?);
+    try std.testing.expectEqualStrings("LIVE", &CheatCore.state);
+    const restore = try folder.tmp.dir.readFileAlloc(std.testing.io, "restore.state", std.testing.allocator, .limited(64));
+    defer std.testing.allocator.free(restore);
+    try std.testing.expectEqualStrings("REST", restore);
+}
+
+test "the overlay reports a load once" {
+    if (builtin.os.tag != .linux) return error.SkipZigTest;
+    const video = @import("video/root.zig");
+    const overlay = @import("savestate/save_state_overlay.zig");
+    var video_state: video.State = .{};
+    video.bind(&video_state);
+    defer video.unbind();
+    CheatCore.state = .{ 'L', 'I', 'V', 'E' };
+    var folder: RewindFolder = undefined;
+    try folder.init();
+    defer folder.deinit();
+    try folder.put(rewind_names[0], "PAST");
+    const fns = savestate.CoreFns{
+        .retro_serialize_size = CheatCore.size,
+        .retro_serialize = CheatCore.save,
+        .retro_unserialize = CheatCore.loadState,
+    };
+    const config: overlay.Config = .{
+        .io = std.testing.io,
+        .slot_dir = folder.path(),
+        .ui_layout = defaultLayout(2),
+        .button_layout = .nintendo,
+        .background = 0,
+        .foreground = 0,
+        .accent = 0,
+        .play_ms = 95_000,
+    };
+    var input_state: input.State = .{};
+    input_state.pending_save_state_open = true;
+    var shown: overlay.Overlay = .{};
+    defer shown.deinit(std.testing.allocator);
+    shown.openIfRequested(std.testing.allocator, &input_state, config);
+    const menu = &shown.menu.?;
+    try std.testing.expectEqual(@as(u64, 95_000), menu.play_ms);
+    menu.transition = .none;
+
+    input_state.save_state_menu_events[0] = .left;
+    input_state.save_state_menu_event_count = 1;
+    try std.testing.expect(shown.runFrame(std.testing.allocator, &input_state, &fns, config));
+    try std.testing.expect(!shown.consumeLoaded());
+
+    input_state.save_state_menu_events[input_state.save_state_menu_event_head] = .load;
+    input_state.save_state_menu_event_count = 1;
+    try std.testing.expect(shown.runFrame(std.testing.allocator, &input_state, &fns, config));
+    try std.testing.expectEqualStrings("PAST", &CheatCore.state);
+    try std.testing.expect(shown.consumeLoaded());
+    try std.testing.expect(!shown.consumeLoaded());
+}
