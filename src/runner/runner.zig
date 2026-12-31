@@ -411,6 +411,8 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
         argonrun_log.info("runner: savestate write-only (fresh start)");
     }
     startCheats(cheats.Session, &cheat_session, autoloaded, params.savestate_path);
+    var rewind = savestate.RewindRecorder.init(allocator, &fns, params.savestate_slot_dir);
+    defer rewind.deinit();
 
     // Track the latest core frame for menus and shutdown. Native DS reuses owned staging; other paths retain pixels for duplicate null callbacks.
     video.requestSaveStateFrame(allocator);
@@ -467,7 +469,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
     var ff_pacing_state: ff_pacing.FfPacing = .{};
     var should_exit: bool = false;
     var save_overlay: savestate.Overlay = .{};
-    const overlay_config: savestate.Config = .{
+    var overlay_config: savestate.Config = .{
         .io = params.io,
         .slot_dir = params.savestate_slot_dir,
         .ui_layout = runner_ui_layout,
@@ -509,6 +511,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
         .screenshot_path = params.screenshot_path,
         .audio_state = &audio_state,
         .cheats = &cheat_session,
+        .rewind = &rewind,
     };
 
     const is_dsperate = std.mem.eql(u8, params.core_name, "dsperate");
@@ -534,10 +537,12 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
         }
         if (input.consumePendingScreenSwap(&input_state)) video.toggleDsScreens();
 
+        overlay_config.play_ms = rewind.playMs();
         save_overlay.openIfRequested(allocator, &input_state, overlay_config);
         // Consumed every frame; dropped while Save States is showing.
         cheats_card.openIfRequested(allocator, &input_state, cheats_config, save_overlay.menu != null);
         if (cheats_card.runFrame(allocator, &input_state, &fns, cheats_config)) {
+            rewind.pause();
             frame_pacing.pace(&deadline_ns, frame_target_ns);
             continue;
         }
@@ -545,6 +550,8 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
         video.stepMenuRecordClock(dev_recording.active() and
             (input.saveStateMenuIsActive(&input_state) or osd.get().active_osd == .settings));
         if (save_overlay.runFrame(allocator, &input_state, &fns, overlay_config)) {
+            rewind.pause();
+            if (save_overlay.consumeLoaded()) rewind.restartInterval();
             frame_pacing.pace(&deadline_ns, frame_target_ns);
             continue;
         }
@@ -570,6 +577,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
 
         const settings_frame = osd.get().active_osd == .settings;
         if (settings_frame) {
+            rewind.pause();
             settings_card.handle(&params, allocator, &input_state);
         } else {
             if (!core_ran_this_loop) {
@@ -597,6 +605,11 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
 
             rom_subsystem.stepDiscSwap(&input_state, &swap_after_one_frame);
             if (input.consumePendingControlLayoutChange(&input_state)) video.notifyControlLayout(input_state.n64_stick_layout);
+
+            // Inside the frame's measured work, so a slow snapshot skips a frame instead of drifting.
+            if (!bench.enabled and rewind.tick(monotonicNs())) {
+                rewind.capture(video.saveStateFrameView(), cheat_session.sidecarBytes(allocator));
+            }
         }
 
         const ff_pace_active = ff_pacing_state.update(&input_state, &frame_perf, &video_state);
@@ -618,6 +631,10 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
             break;
         }
     }
+
+    // Finished and freed before the autosave needs the card and its own state buffer.
+    rewind.finish();
+    rewind.deinit();
 
     const shutdown_sidecar = cheat_session.sidecarBytes(allocator);
     defer if (shutdown_sidecar) |bytes| allocator.free(bytes);

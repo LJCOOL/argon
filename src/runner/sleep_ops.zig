@@ -28,11 +28,19 @@ pub const SleepOps = struct {
     audio_state: *audio.State,
     /// Borrows the game's cheat session so the insurance state keeps its cheat set.
     cheats: ?*cheats.Session = null,
+    /// Borrows the game's rewind recorder.
+    rewind: *savestate.RewindRecorder,
 
     /// Stops audio output before the device suspends.
     pub fn stopAudio(self: *SleepOps) void {
         argonrun_log.info("runner: sleep: stopping audio");
         audio.stopGame(self.audio_state);
+    }
+
+    /// Waits for a rewind state still being written, and keeps sleep out of the game's play time.
+    pub fn finishRewind(self: *SleepOps) void {
+        self.rewind.finish();
+        self.rewind.pause();
     }
 
     /// Captures a preview frame, then writes the insurance savestate without unloading the core.

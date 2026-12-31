@@ -3,6 +3,7 @@
 /// Runs one sleep through `ops`, which supplies every side effect in the order listed in the body.
 pub fn run(comptime Ops: type, ops: *Ops) void {
     ops.stopAudio();
+    ops.finishRewind();
     const saved = ops.saveState();
     ops.saveFrame(saved);
     ops.writeSram();

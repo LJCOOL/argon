@@ -26,6 +26,9 @@ const Fake = struct {
     pub fn stopAudio(self: *Fake) void {
         self.rec("stopAudio");
     }
+    pub fn finishRewind(self: *Fake) void {
+        self.rec("finishRewind");
+    }
     pub fn saveState(self: *Fake) bool {
         self.rec("saveState");
         return self.save_ok;
@@ -67,7 +70,7 @@ const Fake = struct {
     }
 };
 
-const full = "stopAudio,saveState,saveFrame(true),writeSram,sync,markerPresent,renderSleep,publishReady,waitForWake,removeReady,renderWake,startAudio";
+const full = "stopAudio,finishRewind,saveState,saveFrame(true),writeSram,sync,markerPresent,renderSleep,publishReady,waitForWake,removeReady,renderWake,startAudio";
 
 test "sleep saves, signals ready, then wakes in order" {
     var f = Fake{};
@@ -78,7 +81,7 @@ test "sleep saves, signals ready, then wakes in order" {
 test "failed savestate removes the frame and still sleeps" {
     var f = Fake{ .save_ok = false };
     subject.run(Fake, &f);
-    try std.testing.expectEqualStrings("stopAudio,saveState,saveFrame(false),writeSram,sync,markerPresent,renderSleep,publishReady,waitForWake,removeReady,renderWake,startAudio", f.text());
+    try std.testing.expectEqualStrings("stopAudio,finishRewind,saveState,saveFrame(false),writeSram,sync,markerPresent,renderSleep,publishReady,waitForWake,removeReady,renderWake,startAudio", f.text());
 }
 
 test "missing resume marker does not stop sleep" {
@@ -90,5 +93,5 @@ test "missing resume marker does not stop sleep" {
 test "shutdown while asleep skips the wake half" {
     var f = Fake{ .shutdown_during_wait = true };
     subject.run(Fake, &f);
-    try std.testing.expectEqualStrings("stopAudio,saveState,saveFrame(true),writeSram,sync,markerPresent,renderSleep,publishReady,waitForWake,removeReady", f.text());
+    try std.testing.expectEqualStrings("stopAudio,finishRewind,saveState,saveFrame(true),writeSram,sync,markerPresent,renderSleep,publishReady,waitForWake,removeReady", f.text());
 }
