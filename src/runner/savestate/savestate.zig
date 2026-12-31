@@ -49,7 +49,8 @@ pub const FrameRecord = struct {
     }
 };
 
-fn pathWithName(buf: []u8, slot_dir: []const u8, name: []const u8) ?[:0]const u8 {
+/// Joins a file name to a state directory that may end in a slash.
+pub fn pathWithName(buf: []u8, slot_dir: []const u8, name: []const u8) ?[:0]const u8 {
     const separator: []const u8 = if (slot_dir.len > 0 and slot_dir[slot_dir.len - 1] == '/') "" else "/";
     return std.fmt.bufPrintZ(buf, "{s}{s}{s}", .{ slot_dir, separator, name }) catch null;
 }
@@ -110,7 +111,7 @@ fn unlinkGone(path: [:0]const u8) bool {
 /// Commits a staged state at `state_path` with its cheat sidecar: removes the old
 /// sidecar, writes `sidecar` (null leaves none), then renames the staged state.
 /// On failure no new sidecar remains beside `state_path`; the caller removes `staged`.
-fn commitWithSidecar(staged: [:0]const u8, state_path: [:0]const u8, sidecar: ?[]const u8) bool {
+pub fn commitWithSidecar(staged: [:0]const u8, state_path: [:0]const u8, sidecar: ?[]const u8) bool {
     var sidecar_buf: [1056]u8 = undefined;
     const sidecar_path = sidecarPath(&sidecar_buf, state_path) orelse return false;
     if (!unlinkGone(sidecar_path)) return false;
@@ -267,6 +268,34 @@ fn enumerateSavedStatesComplete(allocator: std.mem.Allocator, dir_path: [:0]cons
     return enumerateSavedStatesImpl(allocator, dir_path, true);
 }
 
+/// Passes every name in a directory to `visitor.visit`; fails if the directory cannot be read completely.
+/// Names passed before a failure stay passed, and a name is only valid during its call.
+pub fn scanDirectory(dir_path: [:0]const u8, visitor: anytype) !void {
+    const fd_raw: isize = @bitCast(linux.open(dir_path.ptr, .{ .ACCMODE = .RDONLY, .DIRECTORY = true, .CLOEXEC = true }, 0));
+    if (fd_raw < 0) return error.DirectoryOpenFailed;
+    const fd: i32 = @intCast(fd_raw);
+    defer _ = linux.close(fd);
+
+    var dirent_buf: [2048]u8 align(8) = undefined;
+    while (true) {
+        const read: isize = @bitCast(linux.syscall3(.getdents64, @intCast(fd), @intFromPtr(&dirent_buf), dirent_buf.len));
+        if (read == 0) return;
+        if (read < 0) return error.DirectoryReadFailed;
+
+        const valid_bytes: usize = @intCast(read);
+        var offset: usize = 0;
+        while (offset < valid_bytes) {
+            if (offset + 20 > valid_bytes) return error.MalformedDirectoryEntry;
+            const reclen = std.mem.readInt(u16, dirent_buf[offset + 16 ..][0..2], .little);
+            if (reclen < 20 or offset + reclen > valid_bytes) return error.MalformedDirectoryEntry;
+            const name_slice = dirent_buf[offset + 19 .. offset + reclen];
+            const name_end = std.mem.indexOfScalar(u8, name_slice, 0) orelse return error.MalformedDirectoryEntry;
+            try visitor.visit(name_slice[0..name_end]);
+            offset += reclen;
+        }
+    }
+}
+
 fn enumerateSavedStatesImpl(allocator: std.mem.Allocator, dir_path: [:0]const u8, require_complete: bool) !SavedStates {
     var ids: std.ArrayList(StateId) = .empty;
     errdefer ids.deinit(allocator);
@@ -277,60 +306,19 @@ fn enumerateSavedStatesImpl(allocator: std.mem.Allocator, dir_path: [:0]const u8
     else
         false;
 
-    const fd_raw = linux.open(dir_path.ptr, .{ .ACCMODE = .RDONLY, .DIRECTORY = true, .CLOEXEC = true }, 0);
-    const fd_i: isize = @bitCast(fd_raw);
-    if (fd_i < 0) {
-        if (require_complete) return error.DirectoryOpenFailed;
-        return .{
-            .allocator = allocator,
-            .ids = try allocator.dupe(StateId, &.{}),
-            .restore_exists = restore_exists,
-        };
-    }
-    const fd: i32 = @intCast(fd_i);
-    defer _ = linux.close(fd);
+    const Collector = struct {
+        allocator: std.mem.Allocator,
+        ids: *std.ArrayList(StateId),
 
-    var dirent_buf: [2048]u8 align(8) = undefined;
-    while (true) {
-        const ret = linux.syscall3(.getdents64, @intCast(fd), @intFromPtr(&dirent_buf), dirent_buf.len);
-        const ret_i: isize = @bitCast(ret);
-        if (ret_i == 0) break;
-        if (ret_i < 0) {
-            if (require_complete) return error.DirectoryReadFailed;
-            break;
+        /// Keeps the ID of a committed state's name.
+        pub fn visit(self: @This(), name: []const u8) !void {
+            if (parseStateFilename(name)) |id| try self.ids.append(self.allocator, id);
         }
-
-        var offset: usize = 0;
-        const valid_bytes = @as(usize, @intCast(ret_i));
-        var malformed = false;
-        while (offset < valid_bytes) {
-            if (offset + 20 > valid_bytes) {
-                malformed = true;
-                break;
-            }
-            const reclen = std.mem.readInt(u16, dirent_buf[offset + 16 ..][0..2], .little);
-            if (reclen < 20 or offset + reclen > valid_bytes) {
-                malformed = true;
-                break;
-            }
-            const name_start = offset + 19;
-            const name_slice = dirent_buf[name_start .. offset + reclen];
-            const name_end = std.mem.indexOfScalar(u8, name_slice, 0) orelse {
-                malformed = true;
-                break;
-            };
-            const name = name_slice[0..name_end];
-
-            if (parseStateFilename(name)) |id| {
-                try ids.append(allocator, id);
-            }
-            offset += reclen;
-        }
-        if (malformed) {
-            if (require_complete) return error.MalformedDirectoryEntry;
-            break;
-        }
-    }
+    };
+    scanDirectory(dir_path, Collector{ .allocator = allocator, .ids = &ids }) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        else => |scan_err| if (require_complete) return scan_err,
+    };
 
     std.mem.sort(StateId, ids.items, {}, struct {
         fn lessThan(_: void, a: StateId, b: StateId) bool {
@@ -445,7 +433,8 @@ fn bitSet(bitmap: []const u8, index: usize) bool {
     return bitmap[index / 8] & (@as(u8, 1) << @intCast(index % 8)) != 0;
 }
 
-fn writeSparse(allocator: std.mem.Allocator, path: [:0]const u8, state: []const u8) bool {
+/// Writes `state` to `path` in the sparse format through a synced temp file and rename.
+pub fn writeSparse(allocator: std.mem.Allocator, path: [:0]const u8, state: []const u8) bool {
     const pages = pageCount(state.len);
     const head = allocator.alloc(u8, sparse_header_len + (pages + 7) / 8) catch return false;
     defer allocator.free(head);
