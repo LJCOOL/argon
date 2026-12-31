@@ -611,3 +611,45 @@ test "sidecar path maps state suffix" {
     try std.testing.expectEqualStrings("/s/restore.cheats", subject.sidecarPath(&buf, "/s/restore.state").?);
     try std.testing.expectEqualStrings("/s/game.auto.cheats", subject.sidecarPath(&buf, "/s/game.auto").?);
 }
+
+test "a load the core rejects halfway puts the live game back" {
+    if (builtin.os.tag != .linux) return error.SkipZigTest;
+    const Fake = struct {
+        var state: [4]u8 = undefined;
+        fn size() usize {
+            return state.len;
+        }
+        fn save(data: [*]u8, len: usize) bool {
+            @memcpy(data[0..len], &state);
+            return true;
+        }
+        /// Overwrites the game before noticing the damage, as PicoDrive does.
+        fn loadState(data: [*]const u8, len: usize) bool {
+            @memcpy(&state, data[0..len]);
+            return state[3] != 'X';
+        }
+    };
+    Fake.state = .{ 'L', 'I', 'V', 'E' };
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "bad.state", .data = "BADX" });
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "restore.state", .data = "REST" });
+    var root_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const root_len = try tmp.dir.realPath(std.testing.io, &root_buf);
+    var dir_buf: [std.fs.max_path_bytes + 1]u8 = undefined;
+    const dir = try std.fmt.bufPrintZ(&dir_buf, "{s}", .{root_buf[0..root_len]});
+    var bad_buf: [std.fs.max_path_bytes + 16]u8 = undefined;
+    const bad = try std.fmt.bufPrintZ(&bad_buf, "{s}/bad.state", .{dir});
+    const fns = libretro.CoreFns{
+        .retro_serialize_size = Fake.size,
+        .retro_serialize = Fake.save,
+        .retro_unserialize = Fake.loadState,
+    };
+
+    try std.testing.expect(!loadWithRestore(&fns, std.testing.allocator, bad, dir, null, null));
+
+    try std.testing.expectEqualStrings("LIVE", &Fake.state);
+    const restore = try tmp.dir.readFileAlloc(std.testing.io, "restore.state", std.testing.allocator, .limited(64));
+    defer std.testing.allocator.free(restore);
+    try std.testing.expectEqualStrings("REST", restore);
+}

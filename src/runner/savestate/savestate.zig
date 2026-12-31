@@ -595,7 +595,11 @@ pub fn loadWithRestore(
     }
     defer _ = linux.unlinkat(linux.AT.FDCWD, staged_path.ptr, 0);
 
-    if (!load(fns, allocator, path)) return false;
+    if (!load(fns, allocator, path)) {
+        // A core can reject a damaged state after overwriting part of the game.
+        _ = load(fns, allocator, staged_path);
+        return false;
+    }
     // `cheat_sidecar` is the set that was on before this load, so it belongs to Restore.
     if (!commitWithSidecar(staged_path, restore_path, cheat_sidecar)) {
         _ = load(fns, allocator, staged_path);
