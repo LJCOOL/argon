@@ -614,6 +614,12 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     });
 
     _ = addTest(b, test_step, optimize, .{
+        .root = "src/runner/shutdown_lifecycle_test.zig",
+        .step = .{ "shutdown-lifecycle-tests", "Test the runner's first shutdown steps" },
+        .run_name = "run shutdown_lifecycle_tests",
+    });
+
+    _ = addTest(b, test_step, optimize, .{
         .root = "tools/core_manifest_test.zig",
         .step = .{ "run-core_manifest_tests", "Test the per-profile core manifest comparison" },
         .run_name = "run core_manifest_tests",

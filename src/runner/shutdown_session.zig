@@ -90,6 +90,28 @@ pub const ShutdownMiddle = struct {
     }
 };
 
+/// Binds the wait for a rewind write to the shutdown request and its tmpfs flag.
+const WriteOps = struct {
+    /// Borrows the game's rewind recorder.
+    rewind: *savestate.RewindRecorder,
+
+    /// Reports whether a power-off was requested.
+    pub fn shutdownRequested(_: *WriteOps) bool {
+        return signal_mod.isShutdownRequested();
+    }
+
+    /// Tells the power daemon that shutdown has begun.
+    pub fn publishRequest(_: *WriteOps) void {
+        if (!tmpfs.writeShutdownRequested(false)) argonrun_log.err("runner: failed to publish shutdown request");
+    }
+
+    /// Finishes the write and frees the snapshot buffer before the autosave needs its own.
+    pub fn finishRewind(self: *WriteOps) void {
+        self.rewind.finish();
+        self.rewind.deinit();
+    }
+};
+
 /// Names the files written at shutdown.
 pub const ShutdownPaths = struct {
     /// Names the automatic savestate file.
@@ -102,7 +124,7 @@ pub const ShutdownPaths = struct {
     cheat_sidecar: ?[]const u8 = null,
 };
 
-/// Captures the final frame, saves state, tears down the core, and returns whether the savestate was written.
+/// Finishes any rewind write, captures the final frame, saves state, tears down the core, and returns whether the savestate was written.
 pub fn run(
     allocator: std.mem.Allocator,
     fns: *const libretro.CoreFns,
@@ -112,10 +134,10 @@ pub fn run(
     ds_overclock: *?cpu_ctl.DsOverclock,
     audio_state: *audio.State,
     video_state: *video.State,
+    rewind: *savestate.RewindRecorder,
 ) bool {
-    if (signal_mod.isShutdownRequested()) {
-        if (!tmpfs.writeShutdownRequested(false)) argonrun_log.err("runner: failed to publish shutdown request");
-    }
+    var write_ops: WriteOps = .{ .rewind = rewind };
+    shutdown_lifecycle.finishWrites(&write_ops);
 
     if (should_exit or signal_mod.isShutdownRequested()) {
         video.requestSaveStateFrame(allocator);

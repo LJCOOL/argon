@@ -1,5 +1,14 @@
 //! Coordinates video lifecycle boundaries around core shutdown work.
 
+/// Waits for a rewind state still being written, telling the power daemon of a shutdown first:
+/// it kills a runner that stays silent for five seconds, which would lose the autosave.
+pub fn finishWrites(ops: anytype) void {
+    const published = ops.shutdownRequested();
+    if (published) ops.publishRequest();
+    ops.finishRewind();
+    if (!published and ops.shutdownRequested()) ops.publishRequest();
+}
+
 /// Drains video output, saves the core state and matching raw frame, then
 /// preserves the CRT animation/direct-release boundary.
 pub fn runShutdownVideoLifecycle(

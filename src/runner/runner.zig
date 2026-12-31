@@ -632,10 +632,6 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
         }
     }
 
-    // Finished and freed before the autosave needs the card and its own state buffer.
-    rewind.finish();
-    rewind.deinit();
-
     const shutdown_sidecar = cheat_session.sidecarBytes(allocator);
     defer if (shutdown_sidecar) |bytes| allocator.free(bytes);
     const save_ok = shutdown_session.run(allocator, &fns, .{
@@ -643,7 +639,7 @@ pub fn runGame(allocator: std.mem.Allocator, params: GameParams) RunResult {
         .save_path = params.save_path,
         .screenshot_path = params.screenshot_path,
         .cheat_sidecar = shutdown_sidecar,
-    }, should_exit, &swap_after_one_frame, &ds_overclock, &audio_state, &video_state);
+    }, should_exit, &swap_after_one_frame, &ds_overclock, &audio_state, &video_state, &rewind);
 
     argonrun_log.info("runner: game session complete");
     return .{ .autosave_saved = save_ok };
