@@ -632,6 +632,12 @@ pub fn register(b: *std.Build, config: modules.Config) HostTests {
     });
 
     _ = addTest(b, test_step, optimize, .{
+        .root = "src/runner/savestate/rewind_clock_test.zig",
+        .step = .{ "rewind-clock-tests", "Test rewind play-time counting and age text" },
+        .run_name = "run rewind_clock_tests",
+    });
+
+    _ = addTest(b, test_step, optimize, .{
         .root = "src/runner/cheat_set_test_root.zig",
         .imports = &.{
             .{ .name = "libretro", .module = test_libretro_mod },
