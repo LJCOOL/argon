@@ -13,4 +13,7 @@ __pycache__/
 systems/**/*.so
 systems/**/lib/
 
+# What each core source tree was last built for
+cores/.stamps/
+
 .superpowers/

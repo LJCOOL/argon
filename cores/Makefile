@@ -19,7 +19,9 @@ TARGET := $(CORE_TARGET_$(PROFILE))
 SIMD := $(SIMD_CFLAGS_$(PROFILE))
 CPU := $(CPU_CFLAG_$(PROFILE))
 DEST := $(OUT)/cores/$(PROFILE)
-STAMPS := $(OUT)/.build
+STAMPS := $(HERE)/.stamps
+# What a source tree was last built for: a device profile and the image that compiled it.
+STAMP := $(PROFILE) $(or $(ARGON_DEV_IMAGE),native)
 
 CC_WRAPPER := $(HERE)/zig-cc-wrapper.sh
 CXX_WRAPPER := $(HERE)/zig-cxx-wrapper.sh
@@ -89,13 +91,15 @@ init:
 	git -C '$(HERE)/..' submodule update --init
 	for dir in $(sort $(foreach core,$(CORES),$(firstword $(subst /, ,$($(core)_DIR))))) libretro-common; do git -C '$(HERE)/'$$dir submodule update --init; done
 
-# Source trees build in place, so a tree last built for another profile is cleaned first.
+# Source trees build in place, whatever OUT is, so each has one stamp. A tree whose stamp is
+# missing or differs is cleaned first. The stamp reads `incomplete` until the build succeeds.
 define core_rule
 $(1):
 	@mkdir -p '$(DEST)' '$(STAMPS)'
-	@if [ -f '$(STAMPS)/$(1).profile' ] && [ "$$$$(cat '$(STAMPS)/$(1).profile')" != '$(PROFILE)' ]; then $(call core_clean,$(1)); fi
+	@if [ "$$$$(cat '$(STAMPS)/$(1)' 2>/dev/null)" != '$(STAMP)' ]; then $(call core_clean,$(1)); fi
+	@echo incomplete > '$(STAMPS)/$(1)'
 	$($(1)_ENV) CFLAGS='$(strip $($(1)_CFLAGS))' make -C '$(HERE)/$($(1)_DIR)' -f '$($(1)_MK)' platform=unix$(if $(call core_args,$(1)), $(call core_args,$(1))) CC="$($(1)_CC) -target $(TARGET)" CXX="$($(1)_CXX) -target $(TARGET)" AS="$(CC_WRAPPER) -target $(TARGET)" -j4
-	@echo '$(PROFILE)' > '$(STAMPS)/$(1).profile'
+	@echo '$(STAMP)' > '$(STAMPS)/$(1)'
 	cp '$(HERE)/$($(1)_DIR)/$(1)_libretro.so' '$(DEST)/$(1)_libretro.so'
 	@{ grep -v '^$(1) ' '$(DEST)/cores.manifest' 2>/dev/null; echo "$(1) $$$$(git -C '$(HERE)/$($(1)_DIR)' rev-parse HEAD) $$$$(test -z "$$$$(git -C '$(HERE)/$($(1)_DIR)' status --porcelain --untracked-files=no)" && echo 0 || echo 1)"; } > '$(DEST)/cores.manifest.tmp' && mv '$(DEST)/cores.manifest.tmp' '$(DEST)/cores.manifest'
 endef
