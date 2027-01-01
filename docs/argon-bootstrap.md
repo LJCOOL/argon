@@ -40,7 +40,7 @@ Both workflows run their scripts through `./dev`, in the image built from `tools
 
 The package workflow can also be run by hand, from the Actions tab or with `gh workflow run package.yml -f version=v1.3.1-beta.1`. That builds, checks and uploads the same bundle as an artifact but never publishes a release. GitHub offers manual runs only for workflows on `master`.
 
-Both scripts run locally: `./dev sh tools/ci/check.sh`, then `./dev sh tools/ci/package.sh v1.2.3`, which leaves the three files in `dist/`. CI runs on x86_64, while `./dev` uses your machine's own processor. Only the workflow uploads the artifact and publishes the release.
+Both scripts run locally: `./dev sh tools/ci/check.sh`, then `./dev sh tools/ci/package.sh v1.2.3`, which leaves the three files in `dist/`. CI runs on arm64, the closest match to the devices, while `./dev` uses your machine's own processor. Only the workflow uploads the artifact and publishes the release.
 
 The schema 2 JSON records the complete ZIP SHA-256 checksums, the bare package version, and seed write roots `.tmp_update`, `boot`, `System`, `Roms`, `Bios` and `ports`. The browser verifies both archives, installs seed files first, and writes `/argon.zip` last. Its production source reads GitHub Release assets and selects stable published releases; Actions artifact uploads alone do not supply that source.
 
