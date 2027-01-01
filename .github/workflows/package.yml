@@ -2,12 +2,21 @@ name: Tagged package
 on:
   push:
     tags: ['v*']
+  # Builds the same bundle without publishing it.
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version to build, such as v1.3.1-beta.1
+        required: true
+        type: string
 permissions:
   contents: read
 jobs:
   package:
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v'))
     runs-on: ubuntu-22.04
+    env:
+      RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.version || github.ref_name }}
     outputs:
       version: ${{ steps.version.outputs.version }}
       prerelease: ${{ steps.version.outputs.prerelease }}
@@ -16,15 +25,20 @@ jobs:
         with:
           submodules: recursive
           persist-credentials: false
-      - name: Install pinned tools
-        run: sh tools/ci/setup.sh
-      - name: Package installer assets
+      - name: Read the version
         id: version
-        env:
-          RELEASE_REF: ${{ github.ref }}
-        run: sh tools/ci/package.sh "${RELEASE_REF#refs/tags/}"
+        run: sh tools/ci/version.sh "$RELEASE_TAG" >> "$GITHUB_OUTPUT"
+      - name: Restore the development image
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ~/argon-dev-image.tar
+          key: argon-dev-${{ runner.arch }}-${{ hashFiles('tools/dev/**') }}
+      - name: Load or build the development image
+        run: sh tools/ci/image.sh ~/argon-dev-image.tar
+      - name: Package installer assets
+        run: ./dev sh tools/ci/package.sh "$RELEASE_TAG"
       - name: Check the bundle matches the tag
-        run: sh tools/ci/dist_layout_test.sh
+        run: ./dev sh tools/ci/dist_layout_test.sh
       - name: Upload installer bundle
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
