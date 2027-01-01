@@ -14,10 +14,19 @@ if [ "${ARGON_DEV:-}" = 1 ]; then
     exec "$@"
 fi
 
+if [ "$(id -u)" -eq 0 ] && [ "${SUDO_UID:-0}" -ne 0 ]; then
+    say 'run ./dev without sudo'
+    exit 1
+fi
 command -v docker >/dev/null 2>&1 || { say 'Docker is not installed; see Building in README.md'; exit 127; }
 
 require_docker() {
-    docker info --format '{{.ServerVersion}}' >/dev/null 2>&1 || { say 'Docker is not running; start it and try again'; exit 1; }
+    if problem=$(docker info --format '{{.ServerVersion}}' 2>&1 >/dev/null); then return; fi
+    case "$problem" in
+        *'permission denied'*) say 'Docker refused this user; see Building in README.md, and do not use sudo' ;;
+        *) say 'Docker is not running; start it and try again' ;;
+    esac
+    exit 1
 }
 
 clean() {

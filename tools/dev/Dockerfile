@@ -40,6 +40,6 @@ RUN sh /tmp/verify-tools.sh /usr/local/bin && rm /tmp/verify-tools.sh
 RUN git config --system safe.directory '*'
 ENV GIT_OPTIONAL_LOCKS=0 ARGON_DEV=1 ZIG_GLOBAL_CACHE_DIR=/cache/zig
 
-COPY --chmod=755 entrypoint.sh /usr/local/bin/argon-entrypoint
-ENTRYPOINT ["/usr/local/bin/argon-entrypoint"]
+COPY entrypoint.sh /usr/local/bin/argon-entrypoint
+ENTRYPOINT ["sh", "/usr/local/bin/argon-entrypoint"]
 CMD ["bash"]

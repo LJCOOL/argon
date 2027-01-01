@@ -29,7 +29,7 @@ ln -s "$repo" "$fixture/link"
 export LOG="$fixture/log" REMOVED="$fixture/removed" BUILT="$fixture/built"
 cat > "$fixture/bin/docker" <<'STUB'
 #!/bin/sh
-[ -z "${DOCKER_DOWN:-}" ] || { echo 'cannot connect' >&2; exit 1; }
+[ -z "${DOCKER_DOWN:-}" ] || { echo "$DOCKER_DOWN" >&2; exit 1; }
 case "$1 ${2:-}" in
     'info '*) exit ;;
     'image inspect') [ -z "${IMAGE_MISSING:-}" ]; exit ;;
@@ -124,11 +124,31 @@ run_from "$repo"
 [ "$(tail -n 1 "$LOG")" = bash ] || fail 'no command did not open bash'
 
 # Docker problems are reported in one line.
-export DOCKER_DOWN=1
+export DOCKER_DOWN='Cannot connect to the Docker daemon at unix:///var/run/docker.sock.'
 run_from "$repo" true
 expect_status 1
 expect_stderr 'dev: Docker is not running; start it and try again'
+DOCKER_DOWN='permission denied while trying to connect to the docker API at unix:///var/run/docker.sock'
+run_from "$repo" true
+expect_status 1
+expect_stderr 'dev: Docker refused this user; see Building in README.md, and do not use sudo'
 unset DOCKER_DOWN
+
+# sudo would leave files owned by root in the checkout and the caches.
+mkdir "$fixture/root-bin"
+printf '#!/bin/sh\necho 0\n' > "$fixture/root-bin/id"
+chmod +x "$fixture/root-bin/id"
+normal_path=$PATH
+PATH="$fixture/root-bin:$PATH" SUDO_UID=501
+export SUDO_UID
+run_from "$repo" true
+expect_status 1
+expect_stderr 'dev: run ./dev without sudo'
+[ ! -f "$LOG" ] || fail 'ran a command under sudo'
+unset SUDO_UID
+run_from "$repo" true
+expect_status 0
+PATH=$normal_path
 mkdir "$fixture/no-docker"
 for tool in sh git dirname id; do ln -s "$(command -v "$tool")" "$fixture/no-docker/$tool"; done
 status=0
@@ -142,6 +162,9 @@ run_from "$repo" true
 expect_status 0
 expect_stderr 'dev: submodules are not checked out; run: make init'
 touch "$repo/vendor/libretro-common/keep"
+
+# Distribution packages of Docker may lack BuildKit.
+! grep -nE -- '--chmod|--mount=|^# *syntax=' "$here/Dockerfile" || fail 'the Dockerfile needs BuildKit'
 
 # --image builds only when needed, prints only the tag, and the tag follows the image files.
 run_from "$repo" --image

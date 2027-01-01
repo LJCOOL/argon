@@ -21,10 +21,10 @@ SYSTEMS := $(patsubst systems/%.system,%,$(wildcard systems/*.system))
 all: $(SYSTEMS)
 
 $(SYSTEMS):
-	$(MAKE) -C systems/$@.system
+	$(MAKE) -C systems/$@.system OUT='$(OUT)'
 
 cores:
-	$(foreach p,$(PROFILES),$(MAKE) -C cores all PROFILE=$(p) &&) true
+	$(foreach p,$(PROFILES),$(MAKE) -C cores all PROFILE=$(p) OUT='$(OUT)' &&) true
 
 init:
 	$(MAKE) -C cores init

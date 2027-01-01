@@ -123,6 +123,8 @@ build compiles every core for every device and takes several minutes.
   each checkout, and the next build recreates them.
 - The container sees only the checkout. Copy files it needs from elsewhere into `inputs/`, which git ignores.
 - Set variables with `./dev env NAME=value <command>`.
+- On Linux and in WSL2, your user must be allowed to use Docker, usually by being in the `docker`
+  group. Running `./dev` with `sudo` is refused, because it would leave files owned by root.
 - Only git and `make init` run outside it. On a Mac, `zig build` and `make` stop and point to `./dev`.
 
 ### Windows
