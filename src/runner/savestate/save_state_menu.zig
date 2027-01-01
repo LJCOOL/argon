@@ -501,11 +501,11 @@ pub const Menu = struct {
         const height: u32 = @intCast(device.config.screen_height);
         const scale = @as(f32, @floatFromInt(self.ui_layout.scale)) / 2.0;
         const body_atlas = atlas.getAtlas(.regular, @floatFromInt(self.ui_layout.px(14)));
-        const title_atlas = switch (self.ui_layout.scale) {
-            1 => &atlas.bold_15,
-            2 => &atlas.bold_28,
-            else => &atlas.bold_45,
-        };
+        const title_atlas = atlas.getAtlas(.bold, switch (self.ui_layout.scale) {
+            1 => 15,
+            2 => 28,
+            else => 45,
+        });
         const required = std.math.mul(usize, @as(usize, width), @as(usize, height)) catch return;
         if (pixels.len < required) return;
         const previous_pixel_target = atlas.pixelTarget();
@@ -561,11 +561,11 @@ pub const Menu = struct {
         } };
         var pill_ctx = z2d.Context.init(self.io, allocator, &pill_surface);
         defer pill_ctx.deinit();
-        const pill_atlas = switch (self.ui_layout.scale) {
-            1 => &atlas.bold_15,
-            2 => &atlas.bold_18,
-            else => &atlas.bold_30,
-        };
+        const pill_atlas = atlas.getAtlas(.bold, switch (self.ui_layout.scale) {
+            1 => 15,
+            2 => 18,
+            else => 30,
+        });
 
         for (draw_order[0..draw_count]) |entry_index| {
             const card_position = @as(f32, @floatFromInt(entry_index)) - selection_position;
@@ -914,10 +914,6 @@ fn containedRect(width: u32, height: u32, source_width: u32, source_height: u32)
     }
     const shown_height: u32 = @intCast((@as(u64, width) * source_height) / source_width);
     return .{ .x = 0, .y = (height -| shown_height) / 2, .width = width, .height = shown_height };
-}
-
-fn drawCenteredText(pixels: []u32, width: u32, text: []const u8, color: u32, x: u32, y: u32, available_width: u32) void {
-    drawCenteredTextWithAtlas(&atlas.regular_28, pixels, width, text, color, x, y, available_width);
 }
 
 fn drawCenteredTextWithAtlas(font_atlas: anytype, pixels: []u32, width: u32, text: []const u8, color: u32, x: u32, y: u32, available_width: u32) void {

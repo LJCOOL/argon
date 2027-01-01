@@ -1118,6 +1118,48 @@ test "Save States draws REWIND at the top left and CHEATS at the top right" {
     try std.testing.expectEqual(@as(usize, 0), countIn(pixels, card.x, right, card.y, bottom, dots_theme.accent));
 }
 
+test "Save States title and badges use the selected font at every scale" {
+    defer atlas.setFont(.exo2);
+    var menu = try rewindMenu();
+    defer menu.deinit(std.testing.allocator);
+    menu.selected = 2;
+    menu.has_cheats = try std.testing.allocator.alloc(bool, menu.entries.len);
+    @memset(menu.has_cheats, true);
+    const width: u32 = @intCast(device.config.screen_width);
+    const height: u32 = @intCast(device.config.screen_height);
+    const count = @as(usize, width) * height;
+    const pixels = try std.testing.allocator.alloc(u32, count * 2);
+    defer std.testing.allocator.free(pixels);
+    const exo2 = pixels[0..count];
+    const other = pixels[count..];
+
+    for ([_]u8{ 1, 2, 3 }) |scale| {
+        menu.ui_layout = defaultLayout(scale);
+        const card = selectedCardRect(menuLayout(width, height, menu.ui_layout), width);
+        const middle = card.x + card.width / 2;
+        const badges_bottom = card.y + card.height / 4;
+        atlas.setFont(.exo2);
+        menu.renderWithLayout(std.testing.allocator, exo2, 0, dots_theme, .nintendo);
+        for ([_]atlas.Font{ .roboto, .iosevka }) |font| {
+            atlas.setFont(font);
+            menu.renderWithLayout(std.testing.allocator, other, 0, dots_theme, .nintendo);
+            try std.testing.expect(differsIn(exo2, other, 0, width, 0, card.y));
+            try std.testing.expect(differsIn(exo2, other, card.x, middle, card.y, badges_bottom));
+            try std.testing.expect(differsIn(exo2, other, middle, card.x + card.width, card.y, badges_bottom));
+        }
+    }
+}
+
+/// Reports whether two upright canvases differ anywhere in a rectangle.
+fn differsIn(a: []const u32, b: []const u32, x0: u32, x1: u32, y0: u32, y1: u32) bool {
+    var y = y0;
+    while (y < y1) : (y += 1) {
+        const row = @as(usize, y) * device.config.screen_width;
+        if (!std.mem.eql(u32, a[row..][x0..x1], b[row..][x0..x1])) return true;
+    }
+    return false;
+}
+
 test "Save States badges that do not fit side by side are stacked" {
     const top = subject.TestAccess.cheatsPillTop;
     const ui = defaultLayout(2);
