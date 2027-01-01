@@ -257,7 +257,9 @@ pub fn submitVideoBuffer(back: u32, capture_screenshot: bool) void {
     const framebuffer = &video_state.current().framebuffer;
     if (capture_screenshot) screenshot.capturePendingSoftwareFrame(back);
     if (framebuffer.db_enabled and framebuffer.mmap_ptr != null) {
-        asm volatile ("dsb sy" ::: .{ .memory = true });
+        if (comptime builtin.cpu.arch == .arm or builtin.cpu.arch == .aarch64) {
+            asm volatile ("dsb sy" ::: .{ .memory = true });
+        }
         const drain_word = @as(*volatile u32, @ptrCast(@alignCast(&framebuffer.pixel_bufs[back])));
         _ = drain_word.*;
         var job: fb_mod.BlitJob = .{ .ptr = &framebuffer.pixel_bufs[back], .len = buf_size };
