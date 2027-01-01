@@ -2,7 +2,6 @@
 
 const std = @import("std");
 const presenter_types = @import("presenter_types");
-const builtin = @import("builtin");
 const linux = std.os.linux;
 const device = @import("device");
 const fb_mod = @import("fb");
@@ -279,7 +278,6 @@ pub const Presenter = struct {
         {
             return false;
         }
-        if (comptime builtin.os.tag != .linux) return false;
 
         var fixed: fb_mod.FbFixScreenInfo = undefined;
         const result = linux.ioctl(self.fd, fb_mod.FBIOGET_FSCREENINFO, @intFromPtr(&fixed));
@@ -304,7 +302,6 @@ pub const Presenter = struct {
     }
 
     fn mapFramebuffer(self: *Presenter) bool {
-        if (comptime builtin.os.tag != .linux) return false;
         const raw = linux.mmap(
             null,
             self.mapped_size,
@@ -339,7 +336,7 @@ pub const Presenter = struct {
             }
         }
         if (self.mapped_ptr) |pointer| {
-            if (comptime builtin.os.tag == .linux) _ = linux.munmap(pointer, self.mapped_size);
+            _ = linux.munmap(pointer, self.mapped_size);
             self.mapped_ptr = null;
             self.mapped_size = 0;
         }
@@ -412,7 +409,7 @@ pub const Presenter = struct {
     }
 
     fn rebaseDisplayedPage(self: *Presenter) bool {
-        if (!self.db_enabled or comptime builtin.os.tag != .linux) return true;
+        if (!self.db_enabled) return true;
 
         var info = self.var_info.*;
         const result = linux.ioctl(self.fd, fb_mod.FBIOGET_VSCREENINFO, @intFromPtr(&info));

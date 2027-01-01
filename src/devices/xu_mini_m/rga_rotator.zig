@@ -6,7 +6,6 @@
 //! Any failure returns false so the display falls back to its CPU copy; it is logged once.
 
 const std = @import("std");
-const builtin = @import("builtin");
 const linux = std.os.linux;
 const display = @import("../display/display.zig");
 const rotate = display.rotate;
@@ -291,7 +290,6 @@ pub const RgaRotator = struct {
         const self: *RgaRotator = @ptrCast(@alignCast(ctx));
         if (self.disabled.load(.acquire)) return false;
         const request = rotate90Request(job) orelse return false;
-        if (comptime builtin.os.tag != .linux) return self.fail("rga: unavailable on this host; CPU rotate");
         if (!self.ensureOpen()) return false;
         var padded = PaddedReq{ .req = request };
         const rc = linux.ioctl(self.fd, RGA_BLIT_SYNC, @intFromPtr(&padded));
@@ -314,7 +312,6 @@ pub const RgaRotator = struct {
         const self: *RgaRotator = @ptrCast(@alignCast(ctx));
         if (self.disabled.load(.acquire) or self.scale_disabled.load(.acquire)) return false;
         const request = scale90Request(job) orelse return false;
-        if (comptime builtin.os.tag != .linux) return self.failScale("rga: unavailable on this host; CPU scale");
         if (!self.ensureOpen()) return false;
         var padded = PaddedReq{ .req = request };
         const rc = linux.ioctl(self.fd, RGA_BLIT_SYNC, @intFromPtr(&padded));
@@ -337,7 +334,6 @@ pub const RgaRotator = struct {
         const self: *RgaRotator = @ptrCast(@alignCast(ctx));
         if (self.disabled.load(.acquire) or self.blend_disabled.load(.acquire)) return false;
         const request = blend90Request(job) orelse return false;
-        if (comptime builtin.os.tag != .linux) return self.failBlend("rga: unavailable on this host; CPU blend");
         if (!self.ensureOpen()) return false;
         var padded = PaddedReq{ .req = request };
         const rc = linux.ioctl(self.fd, RGA_BLIT_SYNC, @intFromPtr(&padded));
@@ -352,10 +348,6 @@ pub const RgaRotator = struct {
     pub fn selfCheckBlend(self: *RgaRotator, scratch: []u32) bool {
         const sw: u32 = 640;
         const sh: u32 = 480;
-        if (comptime builtin.os.tag != .linux) {
-            self.logFn("rga: blend self-check unavailable on this host");
-            return false;
-        }
         if (scratch.len < @as(usize, sw) * sh) {
             self.logFn("rga: blend self-check unavailable: no scratch page");
             return false;

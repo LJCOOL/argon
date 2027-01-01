@@ -2,7 +2,7 @@
 
 Rebuilt from the generators behind the 752x560 Flip set. Every size is in
 Flip pixels and multiplied by U = height / 560.
-Usage: python3 tools/make_overlays.py systems <width> <height>
+Usage: ./dev python3 tools/make_overlays.py systems <width> <height>
 Needs Pillow.
 """
 import math, os, sys

@@ -152,7 +152,6 @@ test "input lifecycle clears pending control values" {
     var st: subject.State = .{};
     subject.bind(&st);
     defer subject.unbind();
-    if (@import("builtin").os.tag != .linux) return error.SkipZigTest;
 
     st.pending_volume = 70;
     st.pending_brightness = 80;

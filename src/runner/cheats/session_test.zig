@@ -1,6 +1,5 @@
 //! Exercises the cheat session against a recording fake core.
 const std = @import("std");
-const builtin = @import("builtin");
 const libretro = @import("libretro");
 const subject = @import("session.zig");
 const cheat_set = @import("cheat_set.zig");
@@ -89,8 +88,6 @@ const Fixture = struct {
     }
 };
 
-const linux = builtin.os.tag == .linux;
-
 test "unavailable without symbols" {
     const f = try Fixture.make(true);
     defer f.destroy();
@@ -146,11 +143,9 @@ test "toggle applies reset then each enabled code with gap-free indices" {
     const sc = s.sidecarBytes(std.testing.allocator).?;
     defer std.testing.allocator.free(sc);
     try std.testing.expectEqualStrings("B\n", sc);
-    if (linux) {
-        const got = f.enabled().?;
-        defer std.testing.allocator.free(got);
-        try std.testing.expectEqualStrings("B\n", got);
-    }
+    const got = f.enabled().?;
+    defer std.testing.allocator.free(got);
+    try std.testing.expectEqualStrings("B\n", got);
 }
 
 test "allOff resets core and removes enabled file" {
@@ -166,11 +161,10 @@ test "allOff resets core and removes enabled file" {
     try std.testing.expectEqual(@as(usize, 1), n_calls);
     try std.testing.expectEqual(.reset, calls[0].kind);
     try std.testing.expect(!s.isOn(0) and !s.isOn(1));
-    if (linux) try std.testing.expect(f.enabled() == null);
+    try std.testing.expect(f.enabled() == null);
 }
 
 test "startup applies stored set" {
-    if (!linux) return error.SkipZigTest;
     const f = try Fixture.make(true);
     defer f.destroy();
     var b: [std.fs.max_path_bytes]u8 = undefined;
@@ -186,7 +180,6 @@ test "startup applies stored set" {
 }
 
 test "adopt from missing sidecar turns all off and persists" {
-    if (!linux) return error.SkipZigTest;
     const f = try Fixture.make(true);
     defer f.destroy();
     const c = fns();
@@ -204,7 +197,6 @@ test "adopt from missing sidecar turns all off and persists" {
 }
 
 test "adopt from sidecar replaces current set" {
-    if (!linux) return error.SkipZigTest;
     const f = try Fixture.make(true);
     defer f.destroy();
     const c = fns();
@@ -227,7 +219,6 @@ test "adopt from sidecar replaces current set" {
 }
 
 test "adopt bytes replaces the set and null turns all off" {
-    if (!linux) return error.SkipZigTest;
     const f = try Fixture.make(true);
     defer f.destroy();
     const c = fns();

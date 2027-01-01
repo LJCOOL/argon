@@ -97,7 +97,6 @@ var entered = false;
 
 /// Writes the crash report for a fault at `addr` with CPU context `ctx`; runs once.
 pub fn report(addr: ?usize, ctx: ?std.debug.CpuContextPtr) void {
-    if (builtin.os.tag != .linux) return;
     if (entered) return;
     entered = true;
 

@@ -3,7 +3,6 @@
 //! Pans between two pages only when `yres_virtual >= 2 * yres`; otherwise writes the shown page.
 
 const std = @import("std");
-const builtin = @import("builtin");
 const linux = std.os.linux;
 const fb_mod = @import("fb");
 const PanelOrientation = @import("../config.zig").PanelOrientation;
@@ -187,7 +186,6 @@ pub fn Display(comptime o: PanelOrientation) type {
 
         /// Asks the driver for `page_count` pages (best effort; a driver that refuses keeps its layout), then opens.
         pub fn openPaged(path: [*:0]const u8, rotator: ?Rotator, page_count: u32) Error!Self {
-            if (comptime builtin.os.tag != .linux) return error.OpenFailed;
             const fd_raw = linux.open(path, .{ .ACCMODE = .RDWR, .CLOEXEC = true }, 0);
             if (@as(isize, @bitCast(fd_raw)) < 0) return error.OpenFailed;
             const fd: i32 = @intCast(fd_raw);
@@ -199,7 +197,6 @@ pub fn Display(comptime o: PanelOrientation) type {
 
         /// Opens and maps the framebuffer device at `path`.
         pub fn open(path: [*:0]const u8, rotator: ?Rotator) Error!Self {
-            if (comptime builtin.os.tag != .linux) return error.OpenFailed;
             const fd_raw = linux.open(path, .{ .ACCMODE = .RDWR, .CLOEXEC = true }, 0);
             if (@as(isize, @bitCast(fd_raw)) < 0) return error.OpenFailed;
             const fd: i32 = @intCast(fd_raw);
@@ -366,7 +363,7 @@ pub fn Display(comptime o: PanelOrientation) type {
             switch (self.source) {
                 .system => |*s| {
                     s.close();
-                    if (comptime builtin.os.tag == .linux) _ = linux.close(s.fd);
+                    _ = linux.close(s.fd);
                 },
                 else => {},
             }

@@ -14,9 +14,16 @@ jobs:
         with:
           submodules: recursive
           persist-credentials: false
-      - name: Install pinned tools
-        run: sh tools/ci/setup.sh
+      - name: Restore the development image
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ~/argon-dev-image.tar
+          key: argon-dev-${{ runner.arch }}-${{ hashFiles('tools/dev/**') }}
+      - name: Load or build the development image
+        run: sh tools/ci/image.sh ~/argon-dev-image.tar
       - name: Test CI helpers
-        run: sh tools/ci/helpers_test.sh
+        run: ./dev sh tools/ci/helpers_test.sh
       - name: Run checks
-        run: sh tools/ci/check.sh
+        run: ./dev sh tools/ci/check.sh
+      - name: Check the container left no files owned by root
+        run: test -z "$(find . -user root -print -quit)"

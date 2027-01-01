@@ -44,8 +44,7 @@ test "install leaves SIGUSR1 action unchanged" {
     try std.testing.expectEqual(@as(c_int, 0), c.sigaction(c.SIG.USR1, null, &observed));
     try std.testing.expectEqual(known.handler.handler, observed.handler.handler);
     try std.testing.expectEqual(known.flags, observed.flags);
-    const signal_limit: u32 = if (@import("builtin").os.tag == .linux) 65 else 32;
-    for (1..signal_limit) |number| {
+    for (1..65) |number| {
         const signal: c.SIG = @enumFromInt(number);
         try std.testing.expectEqual(c.sigismember(&known.mask, signal), c.sigismember(&observed.mask, signal));
     }

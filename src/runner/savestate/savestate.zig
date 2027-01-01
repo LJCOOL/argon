@@ -857,8 +857,6 @@ const ModuleTestOwner = @This();
 /// Exposes required internals only to regression test builds.
 pub const TestAccess = if (@import("builtin").is_test) struct {
     /// Provides the original declaration for regression tests.
-    pub const builtin = ModuleTestOwner.builtin;
-    /// Provides the original declaration for regression tests.
     pub const core_frame = ModuleTestOwner.core_frame;
     /// Provides the original declaration for regression tests.
     pub const fileSizeWithSeek = ModuleTestOwner.fileSizeWithSeek;

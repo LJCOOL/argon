@@ -65,7 +65,7 @@ extern "c" fn mallopt(param: c_int, value: c_int) c_int;
 
 /// Fixes glibc's mmap threshold so large frees unmap; the vendor kernel lacks madvise, so heap holes never shrink.
 fn pinMallocThresholds() void {
-    if (comptime @import("builtin").os.tag != .linux or !@import("builtin").abi.isGnu()) return;
+    if (comptime !@import("builtin").abi.isGnu()) return;
     const m_trim_threshold: c_int = -1;
     const m_mmap_threshold: c_int = -3;
     _ = mallopt(m_mmap_threshold, 128 * 1024);

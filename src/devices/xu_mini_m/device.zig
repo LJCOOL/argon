@@ -156,7 +156,6 @@ pub const shared_screen = struct {
             .untried => if (!screen_wanted) return null,
         }
         screen_state = .unavailable;
-        if (comptime @import("builtin").os.tag != .linux) return null;
         screen = drm_screen.DrmScreen.open(drm_screen.DrmScreen.systemOps()) catch return null;
         screen_state = .active;
         return screen.fb();
