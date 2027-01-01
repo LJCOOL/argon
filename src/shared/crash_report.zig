@@ -142,7 +142,6 @@ fn registers(ctx: ?std.debug.CpuContextPtr) Registers {
     const c = ctx orelse return .{};
     return switch (builtin.cpu.arch) {
         .aarch64 => .{ .pc = @intCast(c.pc), .lr = @intCast(c.x[30]) },
-        .arm, .thumb => .{ .pc = c.r[15], .lr = c.r[14] },
-        else => .{},
+        else => .{ .pc = c.r[15], .lr = c.r[14] },
     };
 }

@@ -1,7 +1,6 @@
 //! Maps the framebuffer and tracks which page is shown, panning only when the driver has room for two pages.
 
 const std = @import("std");
-const builtin = @import("builtin");
 const linux = std.os.linux;
 const fb_mod = @import("fb");
 
@@ -99,11 +98,9 @@ pub const Pages = struct {
     }
 };
 
-/// Orders framebuffer stores ahead of a pan or hardware scanout on ARM.
+/// Orders framebuffer stores ahead of a pan or hardware scanout.
 pub fn barrier() void {
-    if (comptime builtin.cpu.arch == .arm or builtin.cpu.arch == .aarch64) {
-        asm volatile ("dsb sy" ::: .{ .memory = true });
-    }
+    asm volatile ("dsb sy" ::: .{ .memory = true });
 }
 
 /// Owns a real framebuffer mapping for production use.

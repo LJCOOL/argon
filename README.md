@@ -100,6 +100,7 @@ same one. You edit files and use git on your own machine.
 
 Requirements:
 
+- An arm64 machine, such as an Apple silicon Mac; x86 is not supported
 - git and GNU make
 - Docker: [OrbStack](https://orbstack.dev/) or Docker Desktop on a Mac, Docker Engine on Linux, or
   Docker inside WSL2 on Windows

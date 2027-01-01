@@ -1,7 +1,6 @@
 //! Presents pages in software, handles hardware present failure, and settles deferred failures.
 
 const std = @import("std");
-const builtin = @import("builtin");
 const linux = std.os.linux;
 const device = @import("device");
 const dev_screenshot = @import("dev_screenshot");
@@ -223,9 +222,7 @@ pub fn presentSoftwareBuffer(back: u32) void {
             },
             .display => if (!displayPageCopy(source, ptr[0..mapped_bytes], 0)) return,
         }
-        if (comptime builtin.cpu.arch == .arm or builtin.cpu.arch == .aarch64) {
-            asm volatile ("dsb sy" ::: .{ .memory = true });
-        }
+        asm volatile ("dsb sy" ::: .{ .memory = true });
     } else {
         var panel_row: [@as(usize, @max(logical_width, logical_height)) * 4]u8 align(4) = undefined;
         for (0..physical.h) |row| {
@@ -257,9 +254,7 @@ pub fn submitVideoBuffer(back: u32, capture_screenshot: bool) void {
     const framebuffer = &video_state.current().framebuffer;
     if (capture_screenshot) screenshot.capturePendingSoftwareFrame(back);
     if (framebuffer.db_enabled and framebuffer.mmap_ptr != null) {
-        if (comptime builtin.cpu.arch == .arm or builtin.cpu.arch == .aarch64) {
-            asm volatile ("dsb sy" ::: .{ .memory = true });
-        }
+        asm volatile ("dsb sy" ::: .{ .memory = true });
         const drain_word = @as(*volatile u32, @ptrCast(@alignCast(&framebuffer.pixel_bufs[back])));
         _ = drain_word.*;
         var job: fb_mod.BlitJob = .{ .ptr = &framebuffer.pixel_bufs[back], .len = buf_size };

@@ -18,7 +18,7 @@ pub const config = Config.DeviceConfig{
         .headphone_jack = true,
         .speaker_amp = true,
         .lid_sensor = true,
-        .overclock = @import("builtin").cpu.arch == .arm,
+        .overclock = true,
         .rgb_lights = false,
         .suspend_to_ram = false,
     },

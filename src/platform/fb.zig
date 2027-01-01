@@ -1,7 +1,6 @@
 //! Owns framebuffer ABI and blit synchronization.
 
 const std = @import("std");
-const builtin = @import("builtin");
 const linux = std.os.linux;
 
 /// Describes one framebuffer color-channel bitfield.
@@ -663,7 +662,7 @@ pub const BlitThread = struct {
                 invokeComplete(&job);
                 return;
             }
-            if (comptime builtin.cpu.arch.isArm()) asm volatile ("dsb sy" ::: .{ .memory = true });
+            asm volatile ("dsb sy" ::: .{ .memory = true });
             self.queueFlip(page, job);
             _ = self.flipOnce();
             return;
@@ -756,7 +755,7 @@ pub const BlitThread = struct {
             }
             @memcpy(mmap_base[page_offset..destination_end], job.ptr[0..job.len]);
         }
-        if (comptime builtin.cpu.arch.isArm()) asm volatile ("dsb sy" ::: .{ .memory = true });
+        asm volatile ("dsb sy" ::: .{ .memory = true });
         self.queueFlip(page, job);
         _ = self.flipOnce();
     }

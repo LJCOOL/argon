@@ -9,13 +9,9 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 RUN set -eu; \
-    case "$(uname -m)" in \
-        x86_64) arch=x86_64 sha=70e49664a74374b48b51e6f3fdfbf437f6395d42509050588bd49abe52ba3d00 ;; \
-        aarch64) arch=aarch64 sha=ea4b09bfb22ec6f6c6ceac57ab63efb6b46e17ab08d21f69f3a48b38e1534f17 ;; \
-        *) echo "unsupported architecture: $(uname -m)" >&2; exit 1 ;; \
-    esac; \
-    curl --fail --location --retry 3 "https://ziglang.org/download/0.16.0/zig-$arch-linux-0.16.0.tar.xz" -o /tmp/zig.tar.xz; \
-    echo "$sha  /tmp/zig.tar.xz" | sha256sum --check --strict; \
+    [ "$(uname -m)" = aarch64 ] || { echo "Argon needs an arm64 machine, not $(uname -m)" >&2; exit 1; }; \
+    curl --fail --location --retry 3 "https://ziglang.org/download/0.16.0/zig-aarch64-linux-0.16.0.tar.xz" -o /tmp/zig.tar.xz; \
+    echo "ea4b09bfb22ec6f6c6ceac57ab63efb6b46e17ab08d21f69f3a48b38e1534f17  /tmp/zig.tar.xz" | sha256sum --check --strict; \
     mkdir /opt/zig; \
     tar -xJf /tmp/zig.tar.xz -C /opt/zig --strip-components=1 --no-same-owner; \
     ln -s /opt/zig/zig /usr/local/bin/zig; \
