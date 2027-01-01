@@ -1,3 +1,13 @@
+# Shared by every makefile: the host check and the device profiles.
+
+# Git runs on the developer's machine, so `make init` is the one goal macOS may run.
+HOST_OS ?= $(shell uname -s)
+ifeq ($(HOST_OS),Darwin)
+ifneq ($(filter-out init,$(or $(MAKECMDGOALS),all)),)
+$(error Argon builds on Linux. Run this through ./dev, for example: ./dev zig build test)
+endif
+endif
+
 # Device profiles. Values mirror build/devices.zig.
 
 PROFILES_ALL := armv7-neon-gnueabihf-glibc217 aarch64-gnu-glibc217 aarch64-a35-gnu-glibc217

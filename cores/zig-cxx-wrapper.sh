@@ -36,7 +36,6 @@ esac
 
 ZIG_LIB="$(zig env | sed -n 's/.*\.lib_dir = "\([^"]*\)".*/\1/p')"
 ZIG_LIBCXX="${ZIG_LIB}/libcxx/include"
-[ -d "$ZIG_LIBCXX" ] || ZIG_LIBCXX="/opt/homebrew/Cellar/zig/0.16.0_1/lib/zig/libcxx/include"
 
 is_c_file=false
 has_c_flag=false

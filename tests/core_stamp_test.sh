@@ -1,5 +1,5 @@
 #!/bin/sh
-# Checks when a core's source tree is cleaned, using a fake core.
+# Checks when a core's source tree is cleaned, and that macOS cannot build, using a fake core.
 set -eu
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -57,5 +57,16 @@ expect 'clean build ' 'a tree left by a failed build is cleaned'
 build $a53 '' out
 expect 'clean build ' 'a build without the container cleans'
 [ "$(cat "$tmp/cores/.stamps/fake")" = "$a53 native" ] || fail 'wrong stamp for a build without the container'
+
+# macOS may check out sources but not build.
+message='Argon builds on Linux. Run this through ./dev, for example: ./dev zig build test'
+on_mac() { make -C "$tmp/cores" HOST_OS=Darwin CORES=fake fake_DIR=fake fake_MK=Makefile "$@" > "$tmp/make.log" 2>&1; }
+: > "$LOG"
+if on_mac fake; then fail 'macOS built a core'; fi
+grep -qF "$message" "$tmp/make.log" || fail 'macOS was not pointed to ./dev'
+if on_mac; then fail 'macOS built the default goal'; fi
+if on_mac init fake; then fail 'macOS built a core after init'; fi
+on_mac -n init || fail 'macOS could not run make init'
+[ ! -s "$LOG" ] || fail 'macOS ran a core build'
 
 echo 'core stamps: ok'
