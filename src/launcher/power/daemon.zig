@@ -2,7 +2,6 @@
 
 const std = @import("std");
 const linux = std.os.linux;
-const builtin = @import("builtin");
 const device = @import("device");
 const buttons = @import("input").buttons;
 const vol_brt = @import("vol_brt");
@@ -170,7 +169,6 @@ fn drainWorkerStatus(fd: i32, sequence: *PoweroffSequence) StatusDrainResult {
 }
 
 fn clearTransientWorkerState() !void {
-    if (comptime builtin.os.tag != .linux) return;
     var request_lock_fd = try openShutdownRequestLock();
     defer closeShutdownRequestLock(&request_lock_fd);
     if (classifyTransientCleanup(linux.unlinkat(linux.AT.FDCWD, device.shutdown_requested_tmpfs_path, 0)) == .failed) {
@@ -203,7 +201,6 @@ fn writeShutdownRequest(fd: i32, content: []const u8) bool {
 }
 
 fn installParentDeathSignal(parent_pid: linux.pid_t) bool {
-    if (comptime builtin.os.tag != .linux) return true;
     const prctl_ret = linux.syscall5(
         .prctl,
         @intFromEnum(linux.PR.SET_PDEATHSIG),
@@ -217,7 +214,6 @@ fn installParentDeathSignal(parent_pid: linux.pid_t) bool {
 }
 
 fn ignoreSigpipe() void {
-    if (comptime builtin.os.tag != .linux) return;
     var action: linux.Sigaction = .{
         .handler = .{ .handler = @ptrFromInt(1) },
         .mask = linux.sigemptyset(),
@@ -530,7 +526,6 @@ var compatibility_worker: ?PowerWorker = null;
 
 /// Describes why a worker poweroff request could not be delivered.
 pub const PowerOffRequestError = error{
-    UnsupportedPlatform,
     ShutdownRequestLockOpenFailed,
     ShutdownRequestLockFailed,
     OpenFailed,
@@ -552,8 +547,6 @@ pub fn forkDaemon() linux.E {
 
 /// Requests retained worker poweroff; callers must handle errors before waiting for completion.
 pub fn requestPowerOff() PowerOffRequestError!void {
-    if (comptime builtin.os.tag != .linux) return error.UnsupportedPlatform;
-
     const consumed_path: [*:0]const u8 = device.shutdown_requested_tmpfs_path;
     const staging_path: [*:0]const u8 = device.shutdown_requested_staging_tmpfs_path;
     if (!isAtomicShutdownPublicationPath(std.mem.span(consumed_path), std.mem.span(staging_path))) return error.PublishFailed;
@@ -1482,8 +1475,6 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
     /// Provides the original declaration for regression tests.
     pub const advancePoweroffSequence = ModuleTestOwner.advancePoweroffSequence;
     /// Provides the original declaration for regression tests.
-    pub const builtin = ModuleTestOwner.builtin;
-    /// Provides the original declaration for regression tests.
     pub const classifyLockFailure = ModuleTestOwner.classifyLockFailure;
     /// Provides the original declaration for regression tests.
     pub const classifyPoweroffPoll = ModuleTestOwner.classifyPoweroffPoll;
@@ -1503,8 +1494,6 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
     pub const classifyWaitStatus = ModuleTestOwner.classifyWaitStatus;
     /// Provides the original declaration for regression tests.
     pub const classifyWorkerWrite = ModuleTestOwner.classifyWorkerWrite;
-    /// Provides the original declaration for regression tests.
-    pub const clearTransientWorkerState = ModuleTestOwner.clearTransientWorkerState;
     /// Provides the original declaration for regression tests.
     pub const commandStopStatus = ModuleTestOwner.commandStopStatus;
     /// Provides the original declaration for regression tests.

@@ -1,0 +1,10 @@
+# LF everywhere, including WSL2 and Windows clones: the container and the devices run these files.
+* text=auto eol=lf
+*.atlas binary
+*.png binary
+*.zip binary
+*.webp binary
+*.ttf binary
+*.ko binary
+*.sqfs binary
+*.ico binary

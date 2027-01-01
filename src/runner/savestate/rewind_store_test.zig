@@ -3,7 +3,6 @@
 const subject = @import("rewind_store.zig");
 const savestate = @import("savestate.zig");
 const core_frame = @import("core_frame");
-const builtin = @import("builtin");
 const std = @import("std");
 
 const testing = std.testing;
@@ -67,7 +66,6 @@ test "rewind and saved state names never match each other" {
 }
 
 test "the newest three states are listed oldest first" {
-    if (builtin.os.tag != .linux) return error.SkipZigTest;
     var folder: Folder = undefined;
     try folder.init();
     defer folder.deinit();
@@ -88,12 +86,10 @@ test "the newest three states are listed oldest first" {
 }
 
 test "a missing folder lists nothing" {
-    if (builtin.os.tag != .linux) return error.SkipZigTest;
     try testing.expectEqual(@as(usize, 0), subject.newest("/nonexistent/rewind").slice().len);
 }
 
 test "prune keeps the newest three complete and removes everything else of its own" {
-    if (builtin.os.tag != .linux) return error.SkipZigTest;
     var folder: Folder = undefined;
     try folder.init();
     defer folder.deinit();
@@ -129,7 +125,6 @@ test "prune keeps the newest three complete and removes everything else of its o
 }
 
 test "a written state is listed with its preview and cheats and loads back" {
-    if (builtin.os.tag != .linux) return error.SkipZigTest;
     const Core = struct {
         var loaded: [6]u8 = undefined;
         fn load(data: [*]const u8, len: usize) bool {
@@ -163,7 +158,6 @@ test "a written state is listed with its preview and cheats and loads back" {
 }
 
 test "the first write creates the game's folder" {
-    if (builtin.os.tag != .linux) return error.SkipZigTest;
     var folder: Folder = undefined;
     try folder.init();
     defer folder.deinit();
@@ -174,7 +168,6 @@ test "the first write creates the game's folder" {
 }
 
 test "a failed write keeps the older three and lists nothing new" {
-    if (builtin.os.tag != .linux) return error.SkipZigTest;
     var folder: Folder = undefined;
     try folder.init();
     defer folder.deinit();
@@ -198,7 +191,6 @@ test "a failed write keeps the older three and lists nothing new" {
 }
 
 test "play time survives a round trip and garbage loads as nothing" {
-    if (builtin.os.tag != .linux) return error.SkipZigTest;
     var folder: Folder = undefined;
     try folder.init();
     defer folder.deinit();

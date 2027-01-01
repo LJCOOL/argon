@@ -3,7 +3,6 @@
 //! through `Ops`, so host tests can record them.
 
 const std = @import("std");
-const builtin = @import("builtin");
 const linux = std.os.linux;
 const disp = @import("brick_disp");
 const fb = @import("fb");
@@ -57,16 +56,13 @@ const FBIOBLANK: u32 = 0x4611;
 const FB_BLANK_UNBLANK: usize = 0;
 const sys_path = "/sys/class/disp/disp/attr/sys";
 
-/// Calls the kernel directly; on other hosts every call fails, so the presenter stays off.
+/// Calls the kernel directly.
 pub const RealOps = struct {
-    const on_linux = builtin.os.tag == .linux;
-
     fn ok(rc: usize) bool {
         return @as(isize, @bitCast(rc)) >= 0;
     }
 
     fn openRw(path: [*:0]const u8) ?i32 {
-        if (!on_linux) return null;
         const rc = linux.open(path, .{ .ACCMODE = .RDWR, .CLOEXEC = true }, 0);
         return if (ok(rc)) @intCast(rc) else null;
     }
@@ -81,37 +77,32 @@ pub const RealOps = struct {
     }
     /// Closes a descriptor this session opened.
     pub fn close(_: RealOps, fd: i32) void {
-        if (on_linux) _ = linux.close(fd);
+        _ = linux.close(fd);
     }
     /// Allocates and maps an ION buffer.
     pub fn ionAlloc(_: RealOps, ion_fd: i32, len: usize, heap_mask: u32) ?disp.IonBuffer {
-        if (!on_linux) return null;
         return disp.ionAlloc(ion_fd, len, heap_mask) catch null;
     }
     /// Unmaps and frees an ION buffer.
     pub fn ionFree(_: RealOps, ion_fd: i32, buffer: disp.IonBuffer) void {
-        if (on_linux) disp.ionFree(ion_fd, buffer);
+        disp.ionFree(ion_fd, buffer);
     }
     /// Applies one layer config (gate rule 1).
     pub fn setLayer(_: RealOps, disp_fd: i32, cfg: disp.LayerConfig2) bool {
-        if (!on_linux) return false;
         disp.setLayers(disp_fd, &.{cfg}) catch return false;
         return true;
     }
     /// Opens or closes a shadow-register block.
     pub fn shadowProtect(_: RealOps, disp_fd: i32, on: bool) bool {
-        if (!on_linux) return false;
         disp.shadowProtect(disp_fd, on) catch return false;
         return true;
     }
     /// Reads one layer's config (gate rule 2 applied).
     pub fn getLayer(_: RealOps, disp_fd: i32, channel: u32, layer_id: u32) ?disp.LayerConfig2 {
-        if (!on_linux) return null;
         return disp.getLayer(disp_fd, channel, layer_id) catch null;
     }
     /// Reads the kernel's layer table; empty when it cannot be read.
     pub fn readSys(_: RealOps, buf: []u8) []const u8 {
-        if (!on_linux) return buf[0..0];
         const rc = linux.open(sys_path, .{ .ACCMODE = .RDONLY, .CLOEXEC = true }, 0);
         if (!ok(rc)) return buf[0..0];
         const fd: i32 = @intCast(rc);
@@ -126,27 +117,22 @@ pub const RealOps = struct {
     }
     /// Reads fb0's variable screen info.
     pub fn getVar(_: RealOps, fd: i32, info: *fb.FbVarScreenInfo) bool {
-        if (!on_linux) return false;
         return ok(linux.ioctl(fd, fb.FBIOGET_VSCREENINFO, @intFromPtr(info)));
     }
     /// Writes fb0's variable screen info.
     pub fn putVar(_: RealOps, fd: i32, info: *fb.FbVarScreenInfo) bool {
-        if (!on_linux) return false;
         return ok(linux.ioctl(fd, fb.FBIOPUT_VSCREENINFO, @intFromPtr(info)));
     }
     /// Pans fb0 to `info.yoffset`.
     pub fn pan(_: RealOps, fd: i32, info: *fb.FbVarScreenInfo) bool {
-        if (!on_linux) return false;
         return ok(linux.ioctl(fd, fb.FBIOPAN_DISPLAY, @intFromPtr(info)));
     }
     /// Turns fbdev's layer back on (gate rule 4).
     pub fn unblank(_: RealOps, fd: i32) bool {
-        if (!on_linux) return false;
         return ok(linux.ioctl(fd, FBIOBLANK, FB_BLANK_UNBLANK));
     }
     /// Maps `len` bytes of fb0 memory from `offset`.
     pub fn mapFb(_: RealOps, fd: i32, offset: usize, len: usize) ?[]u8 {
-        if (!on_linux) return null;
         const m = linux.mmap(null, len, .{ .READ = true, .WRITE = true }, .{ .TYPE = .SHARED }, fd, @intCast(offset));
         if (!ok(m)) return null;
         const ptr: [*]u8 = @ptrFromInt(m);
@@ -154,17 +140,16 @@ pub const RealOps = struct {
     }
     /// Unmaps memory from `mapFb`.
     pub fn unmapFb(_: RealOps, bytes: []u8) void {
-        if (on_linux) _ = linux.munmap(bytes.ptr, bytes.len);
+        _ = linux.munmap(bytes.ptr, bytes.len);
     }
     /// Reads the monotonic clock.
     pub fn nowNs(_: RealOps) u64 {
         var ts: linux.timespec = undefined;
-        if (!on_linux or !ok(linux.clock_gettime(.MONOTONIC, &ts))) return 0;
+        if (!ok(linux.clock_gettime(.MONOTONIC, &ts))) return 0;
         return @as(u64, @intCast(ts.sec)) * std.time.ns_per_s + @as(u64, @intCast(ts.nsec));
     }
     /// Sleeps for `ns` nanoseconds.
     pub fn sleepNs(_: RealOps, ns: u64) void {
-        if (!on_linux) return;
         const req: linux.timespec = .{ .sec = @intCast(ns / std.time.ns_per_s), .nsec = @intCast(ns % std.time.ns_per_s) };
         _ = linux.nanosleep(&req, null);
     }

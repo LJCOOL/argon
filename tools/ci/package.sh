@@ -7,4 +7,3 @@ version=$(printf '%s\n' "$metadata" | sed -n 's/^version=//p')
 zig build -Doptimize=ReleaseFast
 zig build package -Doptimize=ReleaseFast -Dversion="$version"
 python3 -I "$ci_dir/verify_bundle.py" dist "$version"
-if [ -n "${GITHUB_OUTPUT:-}" ]; then printf '%s\n' "$metadata" >> "$GITHUB_OUTPUT"; fi

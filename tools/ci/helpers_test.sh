@@ -59,12 +59,12 @@ if [ "$tool" = unsquashfs ]; then exit "${UNSQUASHFS_STATUS:-1}"; fi
 STUB
 done
 chmod +x "$fixture/tools/"*
-sh "$ci_dir/verify-tools.sh" "$fixture/tools"
-if SQUASHFS_VERSION=4.7.4 sh "$ci_dir/verify-tools.sh" "$fixture/tools" >/dev/null 2>&1; then
+sh "$ci_dir/../dev/verify-tools.sh" "$fixture/tools"
+if SQUASHFS_VERSION=4.7.4 sh "$ci_dir/../dev/verify-tools.sh" "$fixture/tools" >/dev/null 2>&1; then
     echo 'accepted wrong SquashFS version' >&2
     exit 1
 fi
-if UNSQUASHFS_STATUS=2 sh "$ci_dir/verify-tools.sh" "$fixture/tools" >/dev/null 2>&1; then
+if UNSQUASHFS_STATUS=2 sh "$ci_dir/../dev/verify-tools.sh" "$fixture/tools" >/dev/null 2>&1; then
     echo 'accepted unexpected tool failure' >&2
     exit 1
 fi
@@ -87,8 +87,8 @@ case "$2" in
 esac
 STUB
 chmod +x "$fixture/bin/zig"
-mkdir -p "$fixture/tools/ci" "$fixture/tools/record" "$fixture/bootstrap/xu"
-for script in tools/ci/display_owner_check.sh bootstrap/brick_hook_test.sh bootstrap/xu_start_test.sh bootstrap/xu_hook_test.sh bootstrap/xu_install_test.sh tools/record/make_webp_test.sh tools/stage_licenses_test.sh; do
+mkdir -p "$fixture/tools/ci" "$fixture/tools/dev" "$fixture/tools/record" "$fixture/bootstrap/xu" "$fixture/tests"
+for script in tools/ci/display_owner_check.sh bootstrap/brick_hook_test.sh bootstrap/xu_start_test.sh bootstrap/xu_hook_test.sh bootstrap/xu_install_test.sh tools/record/make_webp_test.sh tools/stage_licenses_test.sh tools/dev/dev_test.sh tests/core_stamp_test.sh; do
     printf '#!/bin/sh\nexit 0\n' > "$fixture/$script"
 done
 cat > "$fixture/bootstrap/updater_test.sh" <<'STUB'

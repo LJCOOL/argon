@@ -24,7 +24,6 @@ const selection_animation_duration_ns = subject.TestAccess.selection_animation_d
 const std = @import("std");
 const transition_duration_ns = subject.TestAccess.transition_duration_ns;
 
-const builtin = @import("builtin");
 const buildEntries = subject.TestAccess.buildEntries;
 const pendingIndex = subject.TestAccess.pendingIndex;
 
@@ -96,8 +95,6 @@ test "Save States navigation lerp follows launcher timing and retargets smoothly
 }
 
 test "Save States navigation starts lerp and retargets from its current position" {
-    if (builtin.os.tag != .linux) return error.SkipZigTest;
-
     var menu = try testMenu();
     defer menu.deinit(std.testing.allocator);
 
@@ -123,8 +120,6 @@ test "Save States navigation starts lerp and retargets from its current position
 }
 
 test "Save States Right input begins the selection animation" {
-    if (builtin.os.tag != .linux) return error.SkipZigTest;
-
     var menu = try testMenu();
     defer menu.deinit(std.testing.allocator);
     var fns: savestate.CoreFns = undefined;
@@ -708,7 +703,6 @@ const CheatCore = struct {
 };
 
 test "loading a state adopts its sidecar" {
-    if (builtin.os.tag != .linux) return error.SkipZigTest;
     CheatCore.state = .{ 'L', 'I', 'V', 'E' };
     CheatCore.enabled = .{ false, false };
 
@@ -760,7 +754,6 @@ test "loading a state adopts its sidecar" {
 }
 
 test "saving a state from the menu writes the live cheat set" {
-    if (builtin.os.tag != .linux) return error.SkipZigTest;
     CheatCore.state = .{ 'L', 'I', 'V', 'E' };
 
     var tmp = std.testing.tmpDir(.{});
@@ -799,7 +792,6 @@ test "saving a state from the menu writes the live cheat set" {
 }
 
 test "loading Restore adopts Restore's set and keeps the live set as Restore" {
-    if (builtin.os.tag != .linux) return error.SkipZigTest;
     CheatCore.state = .{ 'L', 'I', 'V', 'E' };
     CheatCore.enabled = .{ false, false };
 
@@ -847,7 +839,6 @@ test "loading Restore adopts Restore's set and keeps the live set as Restore" {
 }
 
 test "entries flag states with cheats" {
-    if (builtin.os.tag != .linux) return error.SkipZigTest;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
     try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "state_00000000000000000001.state", .data = "S" });
@@ -1196,7 +1187,6 @@ const rewind_names = [_][]const u8{
 };
 
 test "Save States opens on Pending with any number of rewinds" {
-    if (builtin.os.tag != .linux) return error.SkipZigTest;
     for ([_]usize{ 0, 1, 3 }) |count| {
         var folder: RewindFolder = undefined;
         try folder.init();
@@ -1213,7 +1203,6 @@ test "Save States opens on Pending with any number of rewinds" {
 }
 
 test "deleting a save keeps the rewinds and Pending in place" {
-    if (builtin.os.tag != .linux) return error.SkipZigTest;
     var folder: RewindFolder = undefined;
     try folder.init();
     defer folder.deinit();
@@ -1240,7 +1229,6 @@ test "deleting a save keeps the rewinds and Pending in place" {
 }
 
 test "loading a rewind brings back its cheats and fills Restore" {
-    if (builtin.os.tag != .linux) return error.SkipZigTest;
     CheatCore.state = .{ 'L', 'I', 'V', 'E' };
     CheatCore.enabled = .{ false, false };
     var folder: RewindFolder = undefined;
@@ -1279,7 +1267,6 @@ test "loading a rewind brings back its cheats and fills Restore" {
 }
 
 test "a damaged rewind reports a failed load and leaves the game and Restore alone" {
-    if (builtin.os.tag != .linux) return error.SkipZigTest;
     CheatCore.state = .{ 'L', 'I', 'V', 'E' };
     var folder: RewindFolder = undefined;
     try folder.init();
@@ -1305,7 +1292,6 @@ test "a damaged rewind reports a failed load and leaves the game and Restore alo
 }
 
 test "the overlay reports a load once" {
-    if (builtin.os.tag != .linux) return error.SkipZigTest;
     const video = @import("video/root.zig");
     const overlay = @import("savestate/save_state_overlay.zig");
     var video_state: video.State = .{};

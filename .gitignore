@@ -6,11 +6,16 @@ out/
 src/.DS_Store
 .DS_Store
 zig-pkg/
+# Files copied in for ./dev, which sees only the checkout
+/inputs/
 .worktrees/
 __pycache__/
 
 # Libretro core binaries (deployed separately to SD card)
 systems/**/*.so
 systems/**/lib/
+
+# What each core source tree was last built for
+cores/.stamps/
 
 .superpowers/

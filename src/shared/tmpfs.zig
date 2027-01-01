@@ -47,7 +47,6 @@ fn cleanupShutdownStaging() bool {
 }
 
 fn readText(path: [*:0]const u8, buf: []u8) ?[]const u8 {
-    if (comptime builtin.os.tag != .linux) return null;
     const fd_raw = linux.open(path, .{ .ACCMODE = .RDONLY, .CLOEXEC = true }, 0);
     const fd_i: isize = @bitCast(fd_raw);
     if (fd_i < 0) return null;
@@ -102,7 +101,6 @@ pub const MuteReadError = error{ OpenFailed, ReadFailed, InvalidValue };
 /// Reads the daemon-published headphone state without applying a fallback.
 pub fn readMuteState() MuteReadError!bool {
     noteControlDiscoveryRead();
-    if (comptime builtin.os.tag != .linux) return error.OpenFailed;
 
     const fd_raw = linux.open(device.internal_audio_mute_tmpfs_path, .{ .ACCMODE = .RDONLY, .CLOEXEC = true }, 0);
     const fd_i: isize = @bitCast(fd_raw);
@@ -126,7 +124,6 @@ fn parseMuteValue(value: []const u8) MuteReadError!bool {
 
 /// Publishes the rendered-CRT shutdown request and reports whether publication succeeded.
 pub fn writeShutdownRequested(rendered_crt: bool) bool {
-    if (comptime builtin.os.tag != .linux) return true;
     const content: []const u8 = if (rendered_crt) "1\n" else "0\n";
     var lock_fd = openShutdownRequestLock() orelse return false;
     defer closeShutdownRequestLock(&lock_fd);

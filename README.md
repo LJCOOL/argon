@@ -24,7 +24,7 @@ with almost nothing to react with, so it stays stable by nature. Stability is th
 - Written from scratch in Zig.
 - Intentionally simple and fast.
 - One installation supports multiple devices. Pause a game one device and continue on another.
-- Three different game view styles with cover art support: game list, game list with covers and horizonal cover flow.
+- Three different game view styles with cover art support: game list, game list with covers and horizontal cover flow.
 - Flat library view for when there are 10 or less roms on the SD card.
 - Seamless transition between launcher and game.
 - Colour theme and font selection preferences.
@@ -95,40 +95,63 @@ If the install fails, see `.logs/argon-xu-install.log` on the Argon card.
 
 ## Building
 
+Argon builds, tests and packages on Linux only, inside a container that `./dev` manages. CI uses the
+same one. You edit files and use git on your own machine.
+
 Requirements:
 
-- [Zig](https://ziglang.org/) 0.16
-- GNU make
-- Python 3
-- [SquashFS tools](https://github.com/plougher/squashfs-tools) 4.7.5
+- git and GNU make
+- Docker: [OrbStack](https://orbstack.dev/) or Docker Desktop on a Mac, Docker Engine on Linux, or
+  Docker inside WSL2 on Windows
 
 ```sh
 git clone https://github.com/LJCOOL/argon.git
 cd argon
-make init                                            # check out the core sources
-zig build test                                       # host tests
-zig build -Doptimize=ReleaseFast -Ddevice=<id>       # launcher and updater for one device
-sh tools/ci/package.sh vX.Y.Z                        # installer files for every device, in dist/
+make init                                              # check out the core sources
+./dev zig build test                                   # host tests
+./dev zig build -Doptimize=ReleaseFast -Ddevice=<id>   # launcher and updater for one device
+./dev sh tools/ci/package.sh vX.Y.Z                    # installer files for every device, in dist/
 ```
 
 Device ids are `flip` (default), `brick` and `xu_mini_m`. The first package
 build compiles every core for every device and takes several minutes.
 
+`./dev <command>` runs any command in a fresh container, with the checkout at its usual path:
+
+- The first run builds the image, which takes a few minutes. It is rebuilt only when `tools/dev` changes.
+- `./dev` alone opens a shell.
+- `./dev clean` deletes the Zig caches of every checkout. They are Docker volumes of about 2 GB for
+  each checkout, and the next build recreates them.
+- The container sees only the checkout. Copy files it needs from elsewhere into `inputs/`, which git ignores.
+- Set variables with `./dev env NAME=value <command>`.
+- On Linux and in WSL2, your user must be allowed to use Docker, usually by being in the `docker`
+  group. Running `./dev` with `sudo` is refused, because it would leave files owned by root.
+- Only git and `make init` run outside it. On a Mac, `zig build` and `make` stop and point to `./dev`.
+
+### Windows
+
+Use WSL2, with Docker available inside it. Clone into the WSL2 filesystem (such as `~/argon`), not onto
+the Windows drive, and run git and `./dev` from the WSL2 shell. Nobody has tested this yet.
+
+### Linux without the container
+
+Install Zig 0.16.0, GNU make, Python 3 with Pillow, [SquashFS tools](https://github.com/plougher/squashfs-tools)
+4.7.5 and ffmpeg, then run the same commands without `./dev`. `tools/dev/Dockerfile` has the exact
+versions and packages.
+
 ### Systems and cores only
 
-These need only Zig and GNU make:
-
 ```sh
-make             # build every system into out/Systems
-make GBA         # build one system
-make dist        # out/Systems and out/Roms, ready to copy to the SD card
+./dev make             # build every system into out/Systems
+./dev make GBA         # build one system
+./dev make dist        # out/Systems and out/Roms, ready to copy to the SD card
 ```
 
 Options:
 
 - `PROFILES=<names>` builds for some device profiles only (default: all).
-- `OUT=<dir>` writes somewhere other than `out/`.
-- `make cores` builds only the cores, into `out/cores/<profile>/`.
+- `OUT=<dir>` writes somewhere other than `out/`. It must be inside the checkout.
+- `./dev make cores` builds only the cores, into `out/cores/<profile>/`.
 
 Each `systems/<TAG>.system/Makefile` names its core and includes `system.mk`, so adding a
 system takes only a `system.toml` and a two-line Makefile. The core

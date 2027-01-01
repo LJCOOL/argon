@@ -8,7 +8,7 @@ The supervisor handles updates, runtime mounting, rollback, retries, and powerof
 
 ## Deployment
 
-Use `zig build package` to create the installer seed, application archive, and release metadata. Extract `dist/argon-seed.zip` to a fresh SD card and copy `dist/argon.zip` to its root. The seed contains:
+Use `./dev zig build package` to create the installer seed, application archive, and release metadata. Extract `dist/argon-seed.zip` to a fresh SD card and copy `dist/argon.zip` to its root. The seed contains:
 
 ```text
 boot/bootstrap/armv7-neon-gnueabihf-glibc217/argon-update
@@ -27,7 +27,7 @@ Both numbered modules ship under their final names; no manual renaming is requir
 
 There is no migration from experimental layouts. For a trial on an experimental card, remove the previous Argon boot modules and `.tmp_update` helpers with the device powered off, then install the new seed. Keep the installed release and user data. Do not leave an unnumbered early module: it could start a second supervisor.
 
-The optional `zig build early-boot-overlay` emits `dist/early-boot/argon-early-only-boot.zip` for targeted trials. It includes the modules, scripts, stock blocker, and provenance manifest, but does not include the native helper or application release. Use the standard seed for fresh installs.
+The optional `./dev zig build early-boot-overlay` emits `dist/early-boot/argon-early-only-boot.zip` for targeted trials. It includes the modules, scripts, stock blocker, and provenance manifest, but does not include the native helper or application release. Use the standard seed for fresh installs.
 
 ## Evidence and device trial
 
@@ -52,20 +52,20 @@ podman run --rm --platform linux/amd64 \
   -v "$(cd ../argon-miyoo-modules && pwd)/artifacts:/out" \
   localhost/argon-miyoo-modules
 python3 ../argon-miyoo-modules/modules/early/test.py
-zig build early-boot-overlay -Dearly-module-dir="$(cd ../argon-miyoo-modules && pwd)/artifacts"
+mkdir -p inputs/early-modules
+cp ../argon-miyoo-modules/artifacts/* inputs/early-modules/
+./dev zig build early-boot-overlay -Dearly-module-dir="$PWD/inputs/early-modules"
 ```
 
-Docker can replace Podman. Cached archives can be mounted under `/inputs` and selected with `ARGON_KERNEL_ARCHIVE` and `ARGON_TOOLCHAIN_ARCHIVE`; checksum validation remains mandatory. Use `-Ddeployment-module-dir=/absolute/verified/output` to stage another build in the standard package.
+The modules build in their own container, not through `./dev`, which sees only this checkout; that is why the artifacts are copied into `inputs/`. Docker can replace Podman. Cached archives can be mounted under `/inputs` and selected with `ARGON_KERNEL_ARCHIVE` and `ARGON_TOOLCHAIN_ARCHIVE`; checksum validation remains mandatory. Use `-Ddeployment-module-dir="$PWD/inputs/<verified-output>"` to stage another build in the standard package.
 
 ## Verification
 
 ```sh
-sh tools/ci/check.sh
-zig build updater-integration-tests
+./dev sh tools/ci/check.sh
+./dev zig build updater-integration-tests
 ```
 
-Checks cover the permanent stock blocker, helper dispatch, archive paths/modes/hashes, atomic boot publication, and interrupted updates. Run the shell and process checks on Linux when developing on macOS.
-
-Runner input, video, and settings-card suites are optional host checks because Linux ARM64 LLVM cannot compile their C-varargs callback.
+Checks cover the permanent stock blocker, helper dispatch, archive paths/modes/hashes, atomic boot publication, and interrupted updates.
 
 To return to stock startup, power off and remove `boot/10-argon-early.ko` and `.tmp_update/runtime.sh`. This does not flash internal firmware.

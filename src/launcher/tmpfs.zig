@@ -1,6 +1,5 @@
 //! Exposes persistence values and halting.
 
-const builtin = @import("builtin");
 const linux = @import("std").os.linux;
 const shared = @import("shared_tmpfs");
 
@@ -29,9 +28,8 @@ pub fn controlDiscoveryReads() u32 {
 /// Publishes the shutdown request flag and reports whether publication succeeded.
 pub const writeShutdownRequested = shared.writeShutdownRequested;
 
-/// Sleeps forever on Linux; returns elsewhere.
+/// Sleeps forever.
 pub fn haltInPlace() void {
-    if (comptime builtin.os.tag != .linux) return;
     while (true) {
         var ts = linux.timespec{ .sec = 1, .nsec = 0 };
         _ = linux.nanosleep(&ts, null);

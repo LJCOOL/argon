@@ -2,7 +2,6 @@
 
 const subject = @import("savestate.zig");
 const StateId = subject.StateId;
-const builtin = subject.TestAccess.builtin;
 const core_frame = subject.TestAccess.core_frame;
 const fileSizeWithSeek = subject.TestAccess.fileSizeWithSeek;
 const libretro = subject.TestAccess.libretro;
@@ -126,8 +125,6 @@ fn testSerialize(data: [*]u8, size: usize) bool {
 }
 
 test "new save writes the unmodified native core-frame record" {
-    if (builtin.os.tag != .linux) return error.SkipZigTest;
-
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
     var root_buf: [std.fs.max_path_bytes]u8 = undefined;
@@ -167,8 +164,6 @@ test "new save writes the unmodified native core-frame record" {
 }
 
 test "loading a saved state makes the displaced state restorable" {
-    if (builtin.os.tag != .linux) return error.SkipZigTest;
-
     const Fake = struct {
         var state: [4]u8 = .{ 'O', 'L', 'D', '!' };
 
@@ -222,8 +217,6 @@ test "loading a saved state makes the displaced state restorable" {
 }
 
 test "loading accepts an N64-sized state over 16 MiB" {
-    if (builtin.os.tag != .linux) return error.SkipZigTest;
-
     const n64_state_len = 16_790_786;
     const Fake = struct {
         var loaded_len: usize = 0;
@@ -264,8 +257,6 @@ test "state size check accepts N64 states and rejects empty or oversized files" 
 }
 
 test "sparse states skip zero pages and round-trip exactly" {
-    if (builtin.os.tag != .linux) return error.SkipZigTest;
-
     const Fake = struct {
         var state: [3 * 4096 + 100]u8 = undefined;
         var loaded: [3 * 4096 + 100]u8 = undefined;
@@ -314,8 +305,6 @@ test "sparse states skip zero pages and round-trip exactly" {
 }
 
 test "savestate: preview sized for 1024x768 loads under 752x560 cap" {
-    if (builtin.os.tag != .linux) return error.SkipZigTest;
-
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
     var root_buf: [std.fs.max_path_bytes]u8 = undefined;
@@ -417,7 +406,6 @@ const state1 = "state_00000000000000000001.state";
 const sidecar1 = "state_00000000000000000001.cheats";
 
 test "save writes sidecar beside new state" {
-    if (builtin.os.tag != .linux) return error.SkipZigTest;
     var f: SidecarFixture = undefined;
     try f.init();
     defer f.tmp.cleanup();
@@ -428,7 +416,6 @@ test "save writes sidecar beside new state" {
 }
 
 test "save writes an empty sidecar for an empty set" {
-    if (builtin.os.tag != .linux) return error.SkipZigTest;
     var f: SidecarFixture = undefined;
     try f.init();
     defer f.tmp.cleanup();
@@ -438,7 +425,6 @@ test "save writes an empty sidecar for an empty set" {
 }
 
 test "save replaces a leftover sidecar for the new id" {
-    if (builtin.os.tag != .linux) return error.SkipZigTest;
     var f: SidecarFixture = undefined;
     try f.init();
     defer f.tmp.cleanup();
@@ -449,7 +435,6 @@ test "save replaces a leftover sidecar for the new id" {
 }
 
 test "sidecar failure aborts save" {
-    if (builtin.os.tag != .linux) return error.SkipZigTest;
     var f: SidecarFixture = undefined;
     try f.init();
     defer f.tmp.cleanup();
@@ -461,7 +446,6 @@ test "sidecar failure aborts save" {
 }
 
 test "null sidecar leaves no file" {
-    if (builtin.os.tag != .linux) return error.SkipZigTest;
     var f: SidecarFixture = undefined;
     try f.init();
     defer f.tmp.cleanup();
@@ -472,7 +456,6 @@ test "null sidecar leaves no file" {
 }
 
 test "delete removes sidecar" {
-    if (builtin.os.tag != .linux) return error.SkipZigTest;
     var f: SidecarFixture = undefined;
     try f.init();
     defer f.tmp.cleanup();
@@ -484,7 +467,6 @@ test "delete removes sidecar" {
 }
 
 test "load writes previous set to restore sidecar" {
-    if (builtin.os.tag != .linux) return error.SkipZigTest;
     var f: SidecarFixture = undefined;
     try f.init();
     defer f.tmp.cleanup();
@@ -505,7 +487,6 @@ test "load writes previous set to restore sidecar" {
 }
 
 test "load sidecar failure keeps the live state and restore" {
-    if (builtin.os.tag != .linux) return error.SkipZigTest;
     var f: SidecarFixture = undefined;
     try f.init();
     defer f.tmp.cleanup();
@@ -522,7 +503,6 @@ test "load sidecar failure keeps the live state and restore" {
 }
 
 test "copy to restore copies or clears sidecar" {
-    if (builtin.os.tag != .linux) return error.SkipZigTest;
     var f: SidecarFixture = undefined;
     try f.init();
     defer f.tmp.cleanup();
@@ -550,7 +530,6 @@ test "copy to restore copies or clears sidecar" {
 }
 
 test "writeRestoreSlot writes state and sidecar" {
-    if (builtin.os.tag != .linux) return error.SkipZigTest;
     var f: SidecarFixture = undefined;
     try f.init();
     defer f.tmp.cleanup();
@@ -575,7 +554,6 @@ test "writeRestoreSlot writes state and sidecar" {
 }
 
 test "writeRestoreSlot sidecar failure keeps the old restore" {
-    if (builtin.os.tag != .linux) return error.SkipZigTest;
     var f: SidecarFixture = undefined;
     try f.init();
     defer f.tmp.cleanup();
@@ -590,7 +568,6 @@ test "writeRestoreSlot sidecar failure keeps the old restore" {
 }
 
 test "saveWithSidecar writes the auto state and its sidecar" {
-    if (builtin.os.tag != .linux) return error.SkipZigTest;
     var f: SidecarFixture = undefined;
     try f.init();
     defer f.tmp.cleanup();
@@ -613,7 +590,6 @@ test "sidecar path maps state suffix" {
 }
 
 test "a load the core rejects halfway puts the live game back" {
-    if (builtin.os.tag != .linux) return error.SkipZigTest;
     const Fake = struct {
         var state: [4]u8 = undefined;
         fn size() usize {

@@ -3,7 +3,6 @@
 const subject = @import("cheat_set.zig");
 const cht_mod = @import("cht.zig");
 const std = @import("std");
-const builtin = @import("builtin");
 
 fn parseText(text: []const u8) !cht_mod.Cht {
     const bytes = try std.testing.allocator.dupe(u8, text);
@@ -83,7 +82,6 @@ test "sidecarPath" {
 }
 
 test "sidecarHasCheats and file round trip" {
-    if (builtin.os.tag != .linux) return error.SkipZigTest;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
     var root_buf: [std.fs.max_path_bytes]u8 = undefined;
@@ -102,7 +100,6 @@ test "sidecarHasCheats and file round trip" {
 }
 
 test "sidecarHasCheats sees a cheat after a long blank prefix" {
-    if (builtin.os.tag != .linux) return error.SkipZigTest;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
     var root_buf: [std.fs.max_path_bytes]u8 = undefined;

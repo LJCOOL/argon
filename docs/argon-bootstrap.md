@@ -18,13 +18,13 @@ All Argon startup machinery lives in `/boot`; `.tmp_update` contains only the st
 
 ## Fresh card
 
-Install SquashFS tools 4.7.5 and put `mksquashfs` and `unsquashfs` on PATH. Build the ARM launcher, then assemble the distribution and archive:
+Build the launcher and cores, then assemble the distribution and archive:
 
 ```sh
-sh tools/ci/package.sh v1.2.3
+./dev sh tools/ci/package.sh v1.2.3
 ```
 
-`zig build dist` builds the launcher and helper for every device, runs `make dist` for every profile into `zig-out/argon` to build cores, system metadata and the `Roms/<system>` layout, stages runtime files and creates `dist/runtime.sqfs`. Staged binaries come from the build graph, never from `zig-out/bin`. Both commands validate launcher/core compatibility before image creation. `zig build package` creates `dist/argon.zip`, `dist/argon-seed.zip`, and `dist/argon-release.json`. The image uses SquashFS 4.0 with gzip, root ownership, fixed timestamps, and no extended attributes.
+`./dev zig build dist` builds the launcher and helper for every device, runs `make dist` for every profile into `zig-out/argon` to build cores, system metadata and the `Roms/<system>` layout, stages runtime files and creates `dist/runtime.sqfs`. Staged binaries come from the build graph, never from `zig-out/bin`. Both commands validate launcher/core compatibility before image creation. `./dev zig build package` creates `dist/argon.zip`, `dist/argon-seed.zip`, and `dist/argon-release.json`. The image uses SquashFS 4.0 with gzip, root ownership, fixed timestamps, and no extended attributes.
 
 `licenses/SOURCE.txt` in the image names the commit the bundle was built from, and adds `with uncommitted changes` when the tree or a core differed from it. `tools/ci/dist_layout_test.sh` rejects such a bundle.
 
@@ -36,9 +36,11 @@ The format 4 archive (`minimum_updater = "1.1.0"`, `profiles = ["armv7-neon-gnue
 
 Pull requests and branch pushes run the host, package, runtime-image, and bootstrap checks. Pushing a version tag such as `v1.2.3` runs `tools/ci/package.sh`, which validates the tag, builds the launcher, packages the three installer assets and verifies the bundle. The workflow then checks that the bundle matches the tagged commit. Tags accept three unsigned decimal components and an optional uppercase beta suffix, such as `v1.2.3B1`. Hosted beta releases are marked as prereleases.
 
-The workflows install Zig 0.16.0 and SquashFS tools 4.7.5 from verified upstream archives. Build and check jobs have read-only repository permission. After packaging succeeds, a separate job creates a GitHub Release for the tag in this repository with individually downloadable `argon.zip`, `argon-seed.zip`, and `argon-release.json` assets. Only that job has write access, through the workflow's built-in token. An existing release causes publication to fail rather than replace its assets.
+Both workflows run their scripts through `./dev`, in the image built from `tools/dev/Dockerfile`, so CI and local builds use the same tools. That image holds Zig 0.16.0 and SquashFS tools 4.7.5 from verified upstream archives. `tools/ci/image.sh` builds it, and the workflows cache it until a file in `tools/dev` changes. Build and check jobs have read-only repository permission. After packaging succeeds, a separate job creates a GitHub Release for the tag in this repository with individually downloadable `argon.zip`, `argon-seed.zip`, and `argon-release.json` assets. Only that job has write access, through the workflow's built-in token. An existing release causes publication to fail rather than replace its assets.
 
-Both scripts run locally: `sh tools/ci/check.sh`, then `sh tools/ci/package.sh v1.2.3`, which leaves the three files in `dist/`. Only the workflow uploads the artifact and publishes the release. To exercise the workflows themselves, push a branch or tag.
+The package workflow can also be run by hand, from the Actions tab or with `gh workflow run package.yml -f version=v1.3.1-beta.1`. That builds, checks and uploads the same bundle as an artifact but never publishes a release. GitHub offers manual runs only for workflows on `master`.
+
+Both scripts run locally: `./dev sh tools/ci/check.sh`, then `./dev sh tools/ci/package.sh v1.2.3`, which leaves the three files in `dist/`. CI runs on x86_64, while `./dev` uses your machine's own processor. Only the workflow uploads the artifact and publishes the release.
 
 The schema 2 JSON records the complete ZIP SHA-256 checksums, the bare package version, and seed write roots `.tmp_update`, `boot`, `System`, `Roms`, `Bios` and `ports`. The browser verifies both archives, installs seed files first, and writes `/argon.zip` last. Its production source reads GitHub Release assets and selects stable published releases; Actions artifact uploads alone do not supply that source.
 
@@ -75,12 +77,12 @@ The native helper returns `0` for an update, rollback, rejected archive, or no w
 ## Verification
 
 ```sh
-zig build test
-zig build runtime-image-tests
-zig build updater-integration-tests
-sh bootstrap/updater_test.sh
-ARGON_TEST_SUPERVISOR="$PWD/bootstrap/argon-supervisor" sh bootstrap/updater_test.sh
-sh bootstrap/brick_hook_test.sh
+./dev zig build test
+./dev zig build runtime-image-tests
+./dev zig build updater-integration-tests
+./dev sh bootstrap/updater_test.sh
+./dev env ARGON_TEST_SUPERVISOR="$PWD/bootstrap/argon-supervisor" sh bootstrap/updater_test.sh
+./dev sh bootstrap/brick_hook_test.sh
 ```
 
 Host tests mock mount, module, node, and poweroff commands. On the Mini Flip, verify a clean image install, launcher/core startup, writable saves/settings/logs, a second-image update, manual rollback, invalid-active fallback, and early launcher failure. Deliberately make both retained releases unlaunchable and confirm real device poweroff. Record boot latency, peak update storage, and game/core load behavior. Host checks cannot establish hardware shutdown behavior.
@@ -108,7 +110,7 @@ The tested Mini Flip boot loaded the module, registered loop block major 7, moun
 Build a development overlay with the module and fixture at the card-root paths expected by the probe:
 
 ```sh
-zig build loop-probe-dist
+./dev zig build loop-probe-dist
 ```
 
 Copy the contents of `dist/loop-probe/.tmp_update/` to the card's `/.tmp_update/`, then boot once. The overlay includes the tested module, fixture, and probe-enabled updater. It leaves the module loaded until reboot and writes `/.logs/argon-loop-probe.log`. The report suppresses repeat loads; delete it after reboot to try again. This overlay is an experimental diagnostic, not a production update mechanism.
@@ -116,9 +118,9 @@ Copy the contents of `dist/loop-probe/.tmp_update/` to the card's `/.tmp_update/
 The tested 4 KiB fixture was built with SquashFS tools 4.7.4. It contains `probe.txt` with `argon-squashfs-probe-v1` and a trailing newline. Recreate it with the current pinned SquashFS tools 4.7.5:
 
 ```sh
-mkdir -p /tmp/argon-probe-source
-printf 'argon-squashfs-probe-v1\n' > /tmp/argon-probe-source/probe.txt
-mksquashfs /tmp/argon-probe-source bootstrap/argon-filesystem-probe.sqfs \
+mkdir -p inputs/argon-probe-source
+printf 'argon-squashfs-probe-v1\n' > inputs/argon-probe-source/probe.txt
+./dev mksquashfs inputs/argon-probe-source bootstrap/argon-filesystem-probe.sqfs \
   -noappend -comp gzip -all-root -mkfs-time 0 -all-time 0 -no-xattrs -no-progress
 ```
 
@@ -139,10 +141,10 @@ Menu+L1 starts a take and stops the running one, in the launcher and in a game. 
 
 Each take is written to `/mnt/SDCARD/.data/recordings/take-NNNN/` as `frame-NNNNNN.raw` (RGB565, little-endian) plus `take.json`, which lists the segments with start frame, frame rate, and orientation. A take does not resume after a reboot.
 
-Copy the take folder to a host and convert it:
+Copy the take folder from the card into `inputs/`, then convert it there:
 
 ```sh
-tools/record/make_webp.sh <take-dir> <out.webp> [--fps 60] [--scale 1] [--quality 95] [--trim-start N] [--trim-end N] [--drop-black]
+./dev sh tools/record/make_webp.sh inputs/<take-dir> inputs/<out.webp> [--fps 60] [--scale 1] [--quality 95] [--trim-start N] [--trim-end N] [--drop-black]
 ```
 
-Output is full size at quality 95, about 4 MB per second; `--scale 0.5 --quality 80` gives about a fifth of that. `--trim-start` and `--trim-end` cut that many frames from either end. `--drop-black` removes only frames whose every byte is zero, which shortens playback time. The script needs `ffmpeg` built with the `libwebp_anim` encoder.
+Output is full size at quality 95, about 4 MB per second; `--scale 0.5 --quality 80` gives about a fifth of that. `--trim-start` and `--trim-end` cut that many frames from either end. `--drop-black` removes only frames whose every byte is zero, which shortens playback time.

@@ -7,6 +7,7 @@ const boot = @import("build/boot.zig");
 const package = @import("build/package.zig");
 const devices = @import("build/devices.zig");
 const xu_boot = @import("build/xu_boot.zig");
+const host_guard = @import("build/host_guard.zig");
 
 /// Registers application builds, host checks, core commands, and release packaging.
 pub fn build(b: *std.Build) void {
@@ -80,7 +81,7 @@ pub fn build(b: *std.Build) void {
     run_atlas.addArg("src/ui/assets/");
     atlas_step.dependOn(&run_atlas.step);
 
-    const run_msg = b.addSystemCommand(&.{ "sh", "-c", "echo 'argon is an ARM binary and cannot run on the host. Build with: zig build -Doptimize=ReleaseFast, then copy zig-out/bin/argon to the device (e.g. /mnt/SDCARD/argon) and launch it there.'; exit 1" });
+    const run_msg = b.addSystemCommand(&.{ "sh", "-c", "echo 'argon is an ARM binary and cannot run on the host. Build with: ./dev zig build -Doptimize=ReleaseFast, then copy zig-out/bin/argon to the device (e.g. /mnt/SDCARD/argon) and launch it there.'; exit 1" });
     const run_step = b.step("run", "Explain how to copy the build to the device (cannot run on host)");
     run_step.dependOn(&run_msg.step);
 
@@ -93,4 +94,6 @@ pub fn build(b: *std.Build) void {
         .dest_dir = .{ .override = .{ .custom = "scale-neon-sd/.tmp_update" } },
     }).step);
     scale_neon_bench.dependOn(&b.addInstallFile(b.path("tools/scale_neon_bench/updater"), "scale-neon-sd/.tmp_update/updater").step);
+
+    host_guard.register(b);
 }

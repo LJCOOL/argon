@@ -465,13 +465,6 @@ pub const BlitThread = struct {
     }
 
     fn nowNs() u64 {
-        if (comptime builtin.os.tag != .linux) {
-            var ts: std.c.timespec = undefined;
-            _ = std.c.clock_gettime(.MONOTONIC, &ts);
-            if (ts.sec < 0 or ts.nsec < 0) return 0;
-            return @as(u64, @intCast(ts.sec)) * 1_000_000_000 + @as(u64, @intCast(ts.nsec));
-        }
-
         var ts: linux.timespec = undefined;
         const result = linux.clock_gettime(.MONOTONIC, &ts);
         if (@as(isize, @bitCast(result)) < 0 or ts.sec < 0 or ts.nsec < 0) return 0;
@@ -524,7 +517,6 @@ pub const BlitThread = struct {
             _ = hook.panFn(hook.context, &self.var_info);
             return;
         }
-        if (comptime builtin.os.tag != .linux) return;
         _ = linux.ioctl(self.fd, FBIOPAN_DISPLAY, @intFromPtr(&self.var_info));
     }
 

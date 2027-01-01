@@ -1,7 +1,6 @@
 //! Persists launcher settings and section values.
 
 const std = @import("std");
-const builtin = @import("builtin");
 const linux = std.os.linux;
 const device = @import("device");
 const platform = @import("toml");
@@ -195,7 +194,6 @@ pub fn writeSectionSettingBuf(content: []const u8, section: []const u8, key: []c
 }
 
 fn monotonicNs() i64 {
-    if (comptime builtin.os.tag != .linux) return 0;
     var ts: linux.timespec = undefined;
     _ = linux.clock_gettime(.MONOTONIC, &ts);
     return @as(i64, ts.sec) * 1_000_000_000 + @as(i64, ts.nsec);
@@ -203,7 +201,6 @@ fn monotonicNs() i64 {
 
 fn fsyncAndLog(file: std.Io.File, io: std.Io, logger: ?*const fn ([]const u8) void) void {
     _ = io;
-    if (comptime builtin.os.tag != .linux) return;
     const t0 = monotonicNs();
 
     const rc: isize = @bitCast(linux.syscall1(.fsync, @intCast(file.handle)));
@@ -246,7 +243,6 @@ pub fn writeUiScale(io: std.Io, allocator: std.mem.Allocator, scale: u8, logger:
 }
 
 fn writeSettingInternal(io: std.Io, allocator: std.mem.Allocator, key: []const u8, value: []const u8, raw_scale: ?u8, logger: ?*const fn ([]const u8) void) void {
-    if (comptime builtin.os.tag != .linux) return;
     const path = device.data_path ++ "/settings.toml";
     fs_util.ensureDir(io, device.data_path);
 
@@ -290,7 +286,6 @@ fn writeSettingInternal(io: std.Io, allocator: std.mem.Allocator, key: []const u
 
 /// Persists one section setting with logging.
 pub fn writeSectionSetting(io: std.Io, allocator: std.mem.Allocator, section: []const u8, key: []const u8, value: []const u8, logger: ?*const fn ([]const u8) void) void {
-    if (comptime builtin.os.tag != .linux) return;
     const path = device.data_path ++ "/settings.toml";
     fs_util.ensureDir(io, device.data_path);
 

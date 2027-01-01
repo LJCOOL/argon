@@ -31,4 +31,9 @@ done
 [ -z "$(find "$tmp" -name bezels)" ] || fail "bezels folder shipped"
 [ "$(ls "$tmp/Systems" | wc -l | tr -d ' ')" = 9 ] || fail "expected 9 systems"
 
+# A relative OUT is relative to the repository, whichever makefile writes to it.
+up=$(printf '%s' "$root" | sed 's#/[^/]*#../#g')
+make -C "$root" GBA OUT="$up${tmp#/}/relative" CORE_BUILD=touch >/dev/null || fail "relative OUT"
+[ -f "$tmp/relative/Systems/GBA.system/system.toml" ] || fail "relative OUT written elsewhere"
+
 echo "layout: ok"

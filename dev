@@ -1,0 +1,95 @@
+#!/bin/sh
+# Runs a command in Argon's Linux container, with this checkout mounted at its own path.
+#
+#   ./dev <command> [args...]   run a command, for example ./dev zig build test
+#   ./dev                       open a shell
+#   ./dev clean                 delete the Zig cache volumes of every checkout
+#   ./dev --image               build the image if needed and print its tag
+set -eu
+
+say() { printf 'dev: %s\n' "$*" >&2; }
+
+if [ "${ARGON_DEV:-}" = 1 ]; then
+    [ "$#" -gt 0 ] || set -- bash
+    exec "$@"
+fi
+
+if [ "$(id -u)" -eq 0 ] && [ "${SUDO_UID:-0}" -ne 0 ]; then
+    say 'run ./dev without sudo'
+    exit 1
+fi
+command -v docker >/dev/null 2>&1 || { say 'Docker is not installed; see Building in README.md'; exit 127; }
+
+require_docker() {
+    if problem=$(docker info --format '{{.ServerVersion}}' 2>&1 >/dev/null); then return; fi
+    case "$problem" in
+        *'permission denied'*) say 'Docker refused this user; see Building in README.md, and do not use sudo' ;;
+        *) say 'Docker is not running; start it and try again' ;;
+    esac
+    exit 1
+}
+
+clean() {
+    require_docker
+    volumes=$(docker volume ls --quiet --filter label=argon.dev=cache)
+    for volume in $volumes; do
+        printf '%s  %s\n' "$volume" "$(docker volume inspect --format '{{index .Labels "argon.dev.root"}}' "$volume")"
+    done
+    failed=0
+    for volume in $volumes; do
+        docker volume rm "$volume" >/dev/null || failed=1
+    done
+    return "$failed"
+}
+
+if [ "$#" -eq 1 ] && [ "$1" = clean ]; then
+    clean
+    exit
+fi
+
+root=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
+hash12() { git hash-object --stdin | cut -c 1-12; }
+
+# The tag names the image's inputs, so checkouts on different versions keep separate images.
+image="argon-dev:$(cd "$root/tools/dev" && cat Dockerfile entrypoint.sh verify-tools.sh | hash12)"
+if ! docker image inspect "$image" >/dev/null 2>&1; then
+    require_docker
+    say "building $image; this happens once per change to tools/dev"
+    docker build --tag "$image" "$root/tools/dev" >&2
+fi
+if [ "$#" -eq 1 ] && [ "$1" = --image ]; then
+    printf '%s\n' "$image"
+    exit
+fi
+
+[ -n "$(ls -A "$root/vendor/libretro-common" 2>/dev/null)" ] || say 'submodules are not checked out; run: make init'
+
+here=$(pwd -P)
+case "$here/" in
+    "$root/"*) ;;
+    *) here=$root ;;
+esac
+
+# In a worktree this is the main repository's .git, which the worktree's own .git file points into.
+git_data=$(git -C "$root" rev-parse --path-format=absolute --git-common-dir)
+
+local_cache="argon-zig-local-$(printf '%s' "$root" | hash12)"
+docker volume create --label argon.dev=cache argon-zig-global >/dev/null
+docker volume create --label argon.dev=cache --label "argon.dev.root=$root" "$local_cache" >/dev/null
+# Docker would create a missing mount point as root.
+mkdir -p "$root/.zig-cache"
+
+[ "$#" -gt 0 ] || set -- bash
+terminal=
+if [ -t 0 ] && [ -t 1 ]; then terminal=-t; fi
+exec docker run --rm --init -i $terminal \
+    --mount "type=bind,source=$root,target=$root" \
+    --mount "type=bind,source=$git_data,target=$git_data,readonly" \
+    --mount "type=volume,source=$local_cache,target=$root/.zig-cache" \
+    --mount "type=volume,source=argon-zig-global,target=/cache/zig" \
+    --env "ARGON_UID=$(id -u)" \
+    --env "ARGON_GID=$(id -g)" \
+    --env "ARGON_ROOT=$root" \
+    --env "ARGON_DEV_IMAGE=$image" \
+    --workdir="$here" \
+    "$image" "$@"
