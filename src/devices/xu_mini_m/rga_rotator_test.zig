@@ -1,7 +1,6 @@
 //! Tests the XU Mini M RGA rotator request and its CPU fallback.
 
 const std = @import("std");
-const builtin = @import("builtin");
 const display = @import("../display/display.zig");
 const subject = @import("rga_rotator.zig");
 
@@ -216,8 +215,7 @@ test "self-check reports unavailable on the host and leaves the CPU path" {
     defer allocator.free(scratch);
     var rga: subject.RgaRotator = .{ .path = "/nonexistent/argon-rga", .logFn = keepLog };
     try std.testing.expect(!rga.selfCheckBlend(scratch));
-    // Linux tries the device: one line for the failed open, then one per alpha mode.
-    const expected: u32 = if (builtin.os.tag == .linux) 3 else 1;
-    try std.testing.expectEqual(expected, log_lines);
+    // One line for the failed open, then one per alpha mode.
+    try std.testing.expectEqual(@as(u32, 3), log_lines);
     try std.testing.expect(std.mem.indexOf(u8, last_log[0..last_log_len], "unavailable") != null);
 }

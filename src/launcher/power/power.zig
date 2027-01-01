@@ -3,7 +3,6 @@
 const std = @import("std");
 const easing = @import("easing");
 const linux = std.os.linux;
-const builtin = @import("builtin");
 const device = @import("device");
 const vol_brt = @import("vol_brt");
 const settings = @import("settings");
@@ -85,7 +84,6 @@ var g_shutdown_flag_buf: [8]u8 = undefined;
 
 /// Reads trimmed flag; null means unavailable.
 pub fn readShutdownFlagContent() ?[]const u8 {
-    if (comptime builtin.os.tag != .linux) return null;
     const path: [*:0]const u8 = device.shutdown_requested_tmpfs_path;
     const fd_raw = linux.open(path, .{ .ACCMODE = .RDONLY, .CLOEXEC = true }, 0);
     const fd_i: isize = @bitCast(fd_raw);
@@ -99,7 +97,6 @@ pub fn readShutdownFlagContent() ?[]const u8 {
 
 /// Removes the shutdown flag without errors.
 pub fn consumeShutdownFlag() void {
-    if (comptime builtin.os.tag != .linux) return;
     _ = linux.unlinkat(linux.AT.FDCWD, device.shutdown_requested_tmpfs_path, 0);
 }
 
@@ -464,7 +461,6 @@ pub fn powerOff() void {
 }
 
 fn installParentDeathSignal(parent_pid: linux.pid_t) bool {
-    if (comptime builtin.os.tag != .linux) return true;
     const prctl_ret = linux.syscall5(
         .prctl,
         @intFromEnum(linux.PR.SET_PDEATHSIG),
@@ -565,8 +561,6 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
     pub const playWake = ModuleTestOwner.playWake;
     /// Provides the original declaration for regression tests.
     pub const animSrcValid = ModuleTestOwner.animSrcValid;
-    /// Provides the original declaration for regression tests.
-    pub const builtin = ModuleTestOwner.builtin;
     /// Provides the original declaration for regression tests.
     pub const device = ModuleTestOwner.device;
     /// Provides the original declaration for regression tests.

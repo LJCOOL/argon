@@ -2,7 +2,6 @@
 
 const std = @import("std");
 const presenter_types = @import("presenter_types");
-const builtin = @import("builtin");
 const device = @import("device");
 const shared_log = @import("log");
 const fb = @import("fb");
@@ -78,7 +77,6 @@ pub fn layoutCompatible(line_length_bytes: u32, rows: u32) bool {
 }
 
 fn readDisplayBase(fd: i32) u64 {
-    if (comptime builtin.os.tag != .linux) return 0;
     var info: fb.FbFixScreenInfo = undefined;
     const result = std.os.linux.ioctl(fd, fb.FBIOGET_FSCREENINFO, @intFromPtr(&info));
     if (@as(isize, @bitCast(result)) < 0) return 0;

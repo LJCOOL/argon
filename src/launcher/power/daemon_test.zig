@@ -10,7 +10,6 @@ const PoweroffSequence = subject.TestAccess.PoweroffSequence;
 const PoweroffWaitError = subject.PoweroffWaitError;
 const WaitResult = subject.TestAccess.WaitResult;
 const advancePoweroffSequence = subject.TestAccess.advancePoweroffSequence;
-const builtin = subject.TestAccess.builtin;
 const classifyLockFailure = subject.TestAccess.classifyLockFailure;
 const classifyPoweroffPoll = subject.TestAccess.classifyPoweroffPoll;
 const classifyPoweroffPollWait = subject.TestAccess.classifyPoweroffPollWait;
@@ -21,7 +20,6 @@ const classifyTransientCleanup = subject.TestAccess.classifyTransientCleanup;
 const classifyWaitResult = subject.TestAccess.classifyWaitResult;
 const classifyWaitStatus = subject.TestAccess.classifyWaitStatus;
 const classifyWorkerWrite = subject.TestAccess.classifyWorkerWrite;
-const clearTransientWorkerState = subject.TestAccess.clearTransientWorkerState;
 const commandStopStatus = subject.TestAccess.commandStopStatus;
 const completeWorkerPowerOffWithOps = subject.TestAccess.completeWorkerPowerOffWithOps;
 const decodeWorkerEvent = subject.TestAccess.decodeWorkerEvent;
@@ -33,7 +31,6 @@ const linux = subject.TestAccess.linux;
 const parseAxpReading = subject.TestAccess.parseAxpReading;
 const power = subject.TestAccess.power;
 const publishPendingMute = subject.TestAccess.publishPendingMute;
-const requestPowerOff = subject.requestPowerOff;
 const shutdownRequestContent = subject.TestAccess.shutdownRequestContent;
 const std = @import("std");
 
@@ -136,12 +133,6 @@ test "worker poweroff request uses the unrendered shutdown flag" {
     try std.testing.expectEqualSlices(u8, "0\n", shutdownRequestContent());
 }
 
-test "poweroff request reports unsupported platforms explicitly" {
-    if (comptime builtin.os.tag != .linux) {
-        try std.testing.expectError(error.UnsupportedPlatform, requestPowerOff());
-    }
-}
-
 test "poweroff request write classifies progress, interruption, and failure" {
     const interrupted = @as(usize, @bitCast(-@as(isize, @intFromEnum(linux.E.INTR))));
     const failed = @as(usize, @bitCast(-@as(isize, @intFromEnum(linux.E.PIPE))));
@@ -169,10 +160,6 @@ test "poweroff wait classification requires normal exit and complete status" {
 test "a worker killed after poweroff started counts as a completed poweroff" {
     try std.testing.expectEqual(.complete, classifyPoweroffResult(.signaled, .waiting_complete));
     try std.testing.expectEqual(.complete, classifyPoweroffResult(.signaled, .complete));
-}
-
-test "startup state cleanup is safe for host tests" {
-    if (comptime builtin.os.tag != .linux) try clearTransientWorkerState();
 }
 
 test "shutdown request classification accepts only exact values" {

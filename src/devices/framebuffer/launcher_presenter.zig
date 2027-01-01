@@ -4,7 +4,6 @@
 
 const std = @import("std");
 const presenter_types = @import("presenter_types");
-const builtin = @import("builtin");
 const linux = std.os.linux;
 const fb_mod = @import("fb");
 const z2d = @import("z2d");
@@ -29,11 +28,6 @@ pub const Counters = presenter_types.Counters;
 const PresenterCounters = Counters;
 
 fn nowNs() i64 {
-    if (comptime builtin.os.tag != .linux) {
-        var ts: std.c.timespec = undefined;
-        _ = std.c.clock_gettime(.MONOTONIC, &ts);
-        return @as(i64, ts.sec) * 1_000_000_000 + ts.nsec;
-    }
     var ts: linux.timespec = undefined;
     _ = linux.clock_gettime(.MONOTONIC, &ts);
     return @as(i64, ts.sec) * 1_000_000_000 + ts.nsec;

@@ -4,7 +4,6 @@
 //! the same anonymous inode, so the inode cannot serve.)
 
 const std = @import("std");
-const builtin = @import("builtin");
 const linux = std.os.linux;
 const disp = @import("brick_disp");
 const log = @import("log");
@@ -26,7 +25,7 @@ pub var on_free: ?*const fn (padd: u64) void = null;
 
 var next_id: std.atomic.Value(u64) = .init(1);
 
-var backend: Backend = if (builtin.os.tag == .linux) system else none;
+var backend: Backend = system;
 
 /// Replaces the ION backend; for tests.
 pub fn withBackend(b: Backend) void {
@@ -78,36 +77,6 @@ pub const DisplayMemory = struct {
         _ = used_bytes;
         backend.sync(buffer.fd);
     }
-};
-
-const none: Backend = .{
-    .open = struct {
-        fn f() bool {
-            return false;
-        }
-    }.f,
-    .alloc = struct {
-        fn f(len: usize) ?IonBuffer {
-            _ = len;
-            return null;
-        }
-    }.f,
-    .free = struct {
-        fn f(b: IonBuffer) void {
-            _ = b;
-        }
-    }.f,
-    .sync = struct {
-        fn f(fd: i32) void {
-            _ = fd;
-        }
-    }.f,
-    .ino = struct {
-        fn f(fd: i32) u64 {
-            _ = fd;
-            return 0;
-        }
-    }.f,
 };
 
 /// `_IOW('b', 0, struct dma_buf_sync)`.

@@ -113,14 +113,12 @@ pub const System = struct {
 
     fn getVar(context: *anyopaque, out: *fb_mod.FbVarScreenInfo) bool {
         const self: *System = @ptrCast(@alignCast(context));
-        if (comptime builtin.os.tag != .linux) return false;
         const result = linux.ioctl(self.fd, fb_mod.FBIOGET_VSCREENINFO, @intFromPtr(out));
         return @as(isize, @bitCast(result)) >= 0;
     }
 
     fn pan(context: *anyopaque, info: *const fb_mod.FbVarScreenInfo) bool {
         const self: *System = @ptrCast(@alignCast(context));
-        if (comptime builtin.os.tag != .linux) return false;
         var request = info.*;
         request.activate = fb_mod.FB_ACTIVATE_VBL;
         const result = linux.ioctl(self.fd, fb_mod.FBIOPAN_DISPLAY, @intFromPtr(&request));
@@ -129,7 +127,6 @@ pub const System = struct {
 
     /// Maps the whole framebuffer behind `fd`; `self` must not move while the returned `Fb` is in use.
     pub fn open(self: *System, fd: i32) ?Fb {
-        if (comptime builtin.os.tag != .linux) return null;
         if (fd < 0) return null;
         self.close();
         self.fd = fd;
@@ -152,7 +149,7 @@ pub const System = struct {
     /// Unmaps the framebuffer; leaves the descriptor open because the caller owns it.
     pub fn close(self: *System) void {
         if (self.mapped) |bytes| {
-            if (comptime builtin.os.tag == .linux) _ = linux.munmap(bytes.ptr, bytes.len);
+            _ = linux.munmap(bytes.ptr, bytes.len);
         }
         self.mapped = null;
     }

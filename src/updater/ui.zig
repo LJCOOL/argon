@@ -2,7 +2,6 @@
 
 const std = @import("std");
 const atlas = @import("atlas");
-const builtin = @import("builtin");
 const device = @import("device");
 const shared_ui = @import("ui");
 const transaction = @import("transaction");
@@ -90,7 +89,6 @@ pub fn PresenterFor(comptime DisplayT: type) type {
 
         /// Opens the configured framebuffer with two pages and allocates the updater surface.
         pub fn init(allocator: std.mem.Allocator, io: std.Io) !Self {
-            if (comptime builtin.os.tag != .linux) return error.OpenFailed;
             var opened = device.openDisplayPaged(2) catch return error.OpenFailed;
             errdefer opened.close();
             return initWithDisplay(allocator, io, opened, loadLayout(io, allocator));
@@ -98,7 +96,6 @@ pub fn PresenterFor(comptime DisplayT: type) type {
 
         /// Opens an explicit framebuffer path for deterministic tests.
         pub fn initAt(allocator: std.mem.Allocator, io: std.Io, fb_path: [:0]const u8) !Self {
-            if (comptime builtin.os.tag != .linux) return error.OpenFailed;
             var opened = DisplayT.openPaged(fb_path.ptr, device.displayRotator(), 2) catch return error.OpenFailed;
             errdefer opened.close();
             return initWithDisplay(allocator, io, opened, loadLayout(io, allocator));

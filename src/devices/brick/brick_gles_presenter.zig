@@ -7,7 +7,6 @@
 
 const std = @import("std");
 const presenter_types = @import("presenter_types");
-const builtin = @import("builtin");
 const linux = std.os.linux;
 const z2d = @import("z2d");
 const art_frame_plan = @import("art_frame_plan");
@@ -54,13 +53,8 @@ pub const Counters = presenter_types.Counters;
 const PresenterCounters = Counters;
 
 fn nowNs() i64 {
-    if (comptime builtin.os.tag == .linux) {
-        var ts: linux.timespec = undefined;
-        _ = linux.clock_gettime(.MONOTONIC, &ts);
-        return @as(i64, ts.sec) * std.time.ns_per_s + @as(i64, ts.nsec);
-    }
-    var ts: std.c.timespec = undefined;
-    _ = std.c.clock_gettime(.MONOTONIC, &ts);
+    var ts: linux.timespec = undefined;
+    _ = linux.clock_gettime(.MONOTONIC, &ts);
     return @as(i64, ts.sec) * std.time.ns_per_s + @as(i64, ts.nsec);
 }
 
@@ -571,7 +565,6 @@ pub const RealGpu = struct {
 
     /// Reports whether `ARGON_GLES` leaves the GPU presenter on (anything but `0`).
     pub fn allowed() bool {
-        if (comptime builtin.os.tag != .linux) return false;
         const value = std.c.getenv("ARGON_GLES") orelse return true;
         return !std.mem.eql(u8, std.mem.span(value), "0");
     }

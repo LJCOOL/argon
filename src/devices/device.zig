@@ -65,10 +65,8 @@ pub fn takeScreen(owner: @import("std").os.linux.pid_t, log: hand_back.LogFn) Ha
 
 comptime {
     // Compile the display's device path on every target before its callers migrate to it.
-    if (@import("builtin").os.tag == .linux) {
-        _ = &openDisplay;
-        _ = &openDisplayPaged;
-    }
+    _ = &openDisplay;
+    _ = &openDisplayPaged;
 }
 
 /// Describes frames in device-neutral terms for the frame presenter.

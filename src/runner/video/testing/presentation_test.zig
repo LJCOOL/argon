@@ -44,8 +44,6 @@ const NeonCoreInput = subject.TestAccess.NeonCoreInput;
 
 const buf_size = subject.TestAccess.buf_size;
 
-const builtin = subject.TestAccess.builtin;
-
 const capturePendingHardwareFrame = subject.TestAccess.capturePendingHardwareFrame;
 
 const claimScreenshotAtFrameBoundary = subject.TestAccess.claimScreenshotAtFrameBoundary;
@@ -1018,23 +1016,21 @@ test "direct software presentation preserves padded framebuffer rows and accepts
     try std.testing.expectEqualSlices(u8, &([_]u8{0xa5} ** 8), mapped[row_bytes..][0..8]);
     try std.testing.expectEqualSlices(u8, &([_]u8{0xa5} ** 8), mapped[last_mapped + row_bytes ..][0..8]);
 
-    if (comptime builtin.os.tag == .linux) {
-        var tmp = std.testing.tmpDir(.{});
-        defer tmp.cleanup();
-        var file = try tmp.dir.createFile(std.testing.io, "fb", .{ .read = true });
-        defer file.close(std.testing.io);
-        try file.setLength(std.testing.io, line_length * device.config.screen_height);
-        framebuffer.fb_fd = @intCast(file.handle);
-        framebuffer.mmap_ptr = null;
-        presentSoftwareBuffer(0);
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var file = try tmp.dir.createFile(std.testing.io, "fb", .{ .read = true });
+    defer file.close(std.testing.io);
+    try file.setLength(std.testing.io, line_length * device.config.screen_height);
+    framebuffer.fb_fd = @intCast(file.handle);
+    framebuffer.mmap_ptr = null;
+    presentSoftwareBuffer(0);
 
-        const written = try std.testing.allocator.alloc(u8, line_length * device.config.screen_height);
-        defer std.testing.allocator.free(written);
-        const read_result = linux.pread(framebuffer.fb_fd, written.ptr, written.len, 0);
-        try std.testing.expectEqual(@as(isize, @intCast(written.len)), @as(isize, @bitCast(read_result)));
-        try expectPanelOrderRow(framebuffer.pixel_bufs[0][0..], 0, written, line_length);
-        try expectPanelOrderRow(framebuffer.pixel_bufs[0][0..], device.config.screen_height - 1, written, line_length);
-    }
+    const written = try std.testing.allocator.alloc(u8, line_length * device.config.screen_height);
+    defer std.testing.allocator.free(written);
+    const read_result = linux.pread(framebuffer.fb_fd, written.ptr, written.len, 0);
+    try std.testing.expectEqual(@as(isize, @intCast(written.len)), @as(isize, @bitCast(read_result)));
+    try expectPanelOrderRow(framebuffer.pixel_bufs[0][0..], 0, written, line_length);
+    try expectPanelOrderRow(framebuffer.pixel_bufs[0][0..], device.config.screen_height - 1, written, line_length);
 }
 
 test "reset clears scaler timing counters" {

@@ -24,7 +24,6 @@ const selection_animation_duration_ns = subject.TestAccess.selection_animation_d
 const std = @import("std");
 const transition_duration_ns = subject.TestAccess.transition_duration_ns;
 
-const builtin = @import("builtin");
 const buildEntries = subject.TestAccess.buildEntries;
 const firstNonRestoreIndex = subject.TestAccess.firstNonRestoreIndex;
 
@@ -96,8 +95,6 @@ test "Save States navigation lerp follows launcher timing and retargets smoothly
 }
 
 test "Save States navigation starts lerp and retargets from its current position" {
-    if (builtin.os.tag != .linux) return error.SkipZigTest;
-
     var menu = try testMenu();
     defer menu.deinit(std.testing.allocator);
 
@@ -123,8 +120,6 @@ test "Save States navigation starts lerp and retargets from its current position
 }
 
 test "Save States Right input begins the selection animation" {
-    if (builtin.os.tag != .linux) return error.SkipZigTest;
-
     var menu = try testMenu();
     defer menu.deinit(std.testing.allocator);
     var fns: savestate.CoreFns = undefined;
@@ -708,7 +703,6 @@ const CheatCore = struct {
 };
 
 test "loading a state adopts its sidecar" {
-    if (builtin.os.tag != .linux) return error.SkipZigTest;
     CheatCore.state = .{ 'L', 'I', 'V', 'E' };
     CheatCore.enabled = .{ false, false };
 
@@ -760,7 +754,6 @@ test "loading a state adopts its sidecar" {
 }
 
 test "saving a state from the menu writes the live cheat set" {
-    if (builtin.os.tag != .linux) return error.SkipZigTest;
     CheatCore.state = .{ 'L', 'I', 'V', 'E' };
 
     var tmp = std.testing.tmpDir(.{});
@@ -799,7 +792,6 @@ test "saving a state from the menu writes the live cheat set" {
 }
 
 test "loading Restore adopts Restore's set and keeps the live set as Restore" {
-    if (builtin.os.tag != .linux) return error.SkipZigTest;
     CheatCore.state = .{ 'L', 'I', 'V', 'E' };
     CheatCore.enabled = .{ false, false };
 
@@ -847,7 +839,6 @@ test "loading Restore adopts Restore's set and keeps the live set as Restore" {
 }
 
 test "entries flag states with cheats" {
-    if (builtin.os.tag != .linux) return error.SkipZigTest;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
     try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "state_00000000000000000001.state", .data = "S" });
@@ -1007,4 +998,3 @@ test "Save States failed present keeps a forced redraw owed" {
     menu.finishFrame(now + 1, false);
     try std.testing.expect(menu.shouldRender(now + 2, false));
 }
-

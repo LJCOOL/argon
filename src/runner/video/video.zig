@@ -36,7 +36,6 @@ const copyRawCoreFrame = frame_ops.copyRawCoreFrame;
 const validateSoftwareFrame = frame_ops.validateSoftwareFrame;
 
 const std = @import("std");
-const builtin = @import("builtin");
 const linux = std.os.linux;
 const device = @import("device");
 const dev_screenshot = @import("dev_screenshot");
@@ -1056,8 +1055,6 @@ pub const TestAccess = if (@import("builtin").is_test) struct {
     pub const activeOsdState = ModuleTestOwner.activeOsdState;
     /// Provides the original declaration for regression tests.
     pub const buf_size = ModuleTestOwner.buf_size;
-    /// Provides the original declaration for regression tests.
-    pub const builtin = ModuleTestOwner.builtin;
     /// Provides the original declaration for regression tests.
     pub const capturePendingHardwareFrame = screenshot.capturePendingHardwareFrame;
     /// Provides the original declaration for regression tests.

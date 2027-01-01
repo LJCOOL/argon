@@ -2,7 +2,6 @@
 
 const subject = @import("power.zig");
 const OwnerHold = subject.OwnerHold;
-const builtin = subject.TestAccess.builtin;
 const device = subject.TestAccess.device;
 const fb_size = subject.fb_size;
 const linux = subject.TestAccess.linux;
@@ -99,7 +98,6 @@ test "fade t=1 renders all rows black (brightness 0)" {
 }
 
 test "capture rejects output when command fails" {
-    if (builtin.os.tag != .linux) return error.SkipZigTest;
     var buf: [128]u8 = undefined;
     try std.testing.expectEqual(@as(usize, 0), runCaptureOutput(&.{ "/bin/sh", "-c", "printf '{\"battery\":0,\"charging\":0}'; exit 1" }, &buf));
     const n = runCaptureOutput(&.{ "/bin/sh", "-c", "printf ok" }, &buf);
