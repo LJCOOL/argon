@@ -13,3 +13,4 @@ sh bootstrap/xu_install_test.sh
 sh tools/record/make_webp_test.sh
 sh tools/stage_licenses_test.sh
 sh tools/ci/display_owner_check.sh
+sh tools/dev/dev_test.sh
