@@ -39,5 +39,5 @@ tar -xzf "$ci_tools/squashfs.tar.gz" -C "$ci_tools/squashfs" --strip-components=
 make -C "$ci_tools/squashfs/squashfs-tools" -j2
 install -m 0755 "$ci_tools/squashfs/squashfs-tools/mksquashfs" "$ci_tools/squashfs/squashfs-tools/unsquashfs" "$ci_tools/bin/"
 ci_scripts=$(CDPATH= cd -- "$(dirname "$0")" && pwd)
-sh "$ci_scripts/verify-tools.sh" "$ci_tools/bin"
+sh "$ci_scripts/../dev/verify-tools.sh" "$ci_tools/bin"
 printf '%s\n' "$ci_tools/bin" >> "$GITHUB_PATH"

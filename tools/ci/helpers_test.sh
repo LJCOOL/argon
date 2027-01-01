@@ -59,12 +59,12 @@ if [ "$tool" = unsquashfs ]; then exit "${UNSQUASHFS_STATUS:-1}"; fi
 STUB
 done
 chmod +x "$fixture/tools/"*
-sh "$ci_dir/verify-tools.sh" "$fixture/tools"
-if SQUASHFS_VERSION=4.7.4 sh "$ci_dir/verify-tools.sh" "$fixture/tools" >/dev/null 2>&1; then
+sh "$ci_dir/../dev/verify-tools.sh" "$fixture/tools"
+if SQUASHFS_VERSION=4.7.4 sh "$ci_dir/../dev/verify-tools.sh" "$fixture/tools" >/dev/null 2>&1; then
     echo 'accepted wrong SquashFS version' >&2
     exit 1
 fi
-if UNSQUASHFS_STATUS=2 sh "$ci_dir/verify-tools.sh" "$fixture/tools" >/dev/null 2>&1; then
+if UNSQUASHFS_STATUS=2 sh "$ci_dir/../dev/verify-tools.sh" "$fixture/tools" >/dev/null 2>&1; then
     echo 'accepted unexpected tool failure' >&2
     exit 1
 fi
