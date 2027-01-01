@@ -6,6 +6,8 @@ out/
 src/.DS_Store
 .DS_Store
 zig-pkg/
+# Files copied in for ./dev, which sees only the checkout
+/inputs/
 .worktrees/
 __pycache__/
 

@@ -15,8 +15,10 @@ Unpatched cores track upstream directly.
 
 ## Building
 
-`zig build dist` and `zig build package` build every core for every device by
-running `make dist` into `zig-out/argon`. `make cores` builds the cores alone.
+`./dev zig build dist` and `./dev zig build package` build every core for every device by
+running `make dist` into `zig-out/argon`. `./dev make cores` builds the cores alone.
+A core is cleaned first when its sources were last built for another profile or by another
+container image; `cores/.stamps/` records that.
 DSperate's ThinLTO and PGO settings are the `DS_*` make variables.
 
 Packaging refuses cores built from uncommitted sources.
@@ -40,7 +42,7 @@ git fetch upstream
 git rebase upstream/master        # resolve conflicts like any rebase
 git push --force-with-lease origin argon
 cd ../..
-make cores
+./dev make cores
 git add cores/fceumm
 git commit -m "chore(fceumm): update core"
 ```

@@ -15,7 +15,7 @@ A device is one folder under `src/devices/` plus a few registration lines. Its f
    - in `build/devices.zig`: the `Device` enum, the identity list, a compile profile with its `start_script`, and private modules in `wire`
    - its name in the device loop in `tools/ci/check.sh` and the expected list in `tools/ci/helpers_test.sh`
 3. Create the test root `src/devices/<id>_tests.zig` and register it, and `<id>/backend_test.zig`, in `build/tests.zig`.
-4. Add the profile name to the copies that cannot import Zig. `zig build run-device_registry_tests` names each one missed, but checks a start script only when the profile sets `start_script`:
+4. Add the profile name to the copies that cannot import Zig. `./dev zig build run-device_registry_tests` names each one missed, but checks a start script only when the profile sets `start_script`:
    - `bootstrap/devices.toml`, `bootstrap/argon-supervisor` and the device's start script
    - `tools/release_layout.zig`
    - `tools/ci/verify_bundle.py` and `tools/ci/dist_layout_test.sh`

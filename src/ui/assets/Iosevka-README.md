@@ -14,4 +14,4 @@ pyftsubset Iosevka-Regular.ttf --unicodes=U+0020-007E,U+00A0-00FF --layout-featu
 pyftsubset Iosevka-BoldItalic.ttf --unicodes=U+0020-007E,U+00A0-00FF --layout-features= --name-IDs='*' --name-legacy --name-languages='*' --output-file=/path/to/argon2/src/ui/assets/Iosevka-BoldItalic.ttf
 ```
 License: `Iosevka-LICENSE.md`.
-Generate `atlas_iosevka_*.atlas` with `zig build atlas`.
+Generate `atlas_iosevka_*.atlas` with `./dev zig build atlas`.
